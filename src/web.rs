@@ -22,6 +22,7 @@ struct ListTasksQuery {
 pub async fn serve(db: Database, port: u16) -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         .route("/", get(index))
+        .route("/api/revision", get(get_revision))
         .route("/api/projects", get(list_projects).post(create_project))
         .route("/api/projects/{id}", delete(delete_project))
         .route("/api/tasks", get(list_tasks).post(create_task))
@@ -43,6 +44,11 @@ pub async fn serve(db: Database, port: u16) -> Result<(), Box<dyn std::error::Er
 
 async fn index() -> Html<&'static str> {
     Html(INDEX_HTML)
+}
+
+async fn get_revision(State(db): State<Database>) -> Result<Json<serde_json::Value>, ApiError> {
+    let revision = db.revision()?;
+    Ok(Json(json!({ "revision": revision })))
 }
 
 async fn list_projects(State(db): State<Database>) -> Result<Json<serde_json::Value>, ApiError> {

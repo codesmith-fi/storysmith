@@ -121,7 +121,86 @@ impl Database {
             tx.commit()?;
         }
 
+        if current_version < 3 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS meta (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    revision INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT OR IGNORE INTO meta (id, revision) VALUES (1, 0);
+
+                CREATE TRIGGER IF NOT EXISTS trg_tasks_insert_rev
+                AFTER INSERT ON tasks
+                BEGIN
+                    UPDATE meta SET revision = revision + 1 WHERE id = 1;
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_tasks_update_rev
+                AFTER UPDATE ON tasks
+                BEGIN
+                    UPDATE meta SET revision = revision + 1 WHERE id = 1;
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_tasks_delete_rev
+                AFTER DELETE ON tasks
+                BEGIN
+                    UPDATE meta SET revision = revision + 1 WHERE id = 1;
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_projects_insert_rev
+                AFTER INSERT ON projects
+                BEGIN
+                    UPDATE meta SET revision = revision + 1 WHERE id = 1;
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_projects_update_rev
+                AFTER UPDATE ON projects
+                BEGIN
+                    UPDATE meta SET revision = revision + 1 WHERE id = 1;
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_projects_delete_rev
+                AFTER DELETE ON projects
+                BEGIN
+                    UPDATE meta SET revision = revision + 1 WHERE id = 1;
+                END;
+
+                PRAGMA user_version = 3;",
+            )?;
+            tx.commit()?;
+        }
+
+        if current_version < 4 {
+            let now = now_iso();
+            let tx = conn.transaction()?;
+            let has_completed_at: bool = tx
+                .prepare("PRAGMA table_info(tasks);")?
+                .query_map([], |row| row.get::<_, String>(1))?
+                .filter_map(Result::ok)
+                .any(|col| col == "completed_at");
+
+            if !has_completed_at {
+                tx.execute_batch("ALTER TABLE tasks ADD COLUMN completed_at TEXT;")?;
+            }
+
+            tx.execute(
+                "UPDATE tasks SET completed_at = ?1 WHERE completed = 1 AND completed_at IS NULL",
+                params![now],
+            )?;
+            tx.execute_batch("PRAGMA user_version = 4;")?;
+            tx.commit()?;
+        }
+
         Ok(())
+    }
+
+    pub fn revision(&self) -> Result<i64, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        let rev: i64 = conn.query_row("SELECT revision FROM meta WHERE id = 1;", [], |row| {
+            row.get(0)
+        })?;
+        Ok(rev)
     }
 
     #[cfg(test)]
@@ -237,8 +316,8 @@ impl Database {
         };
 
         conn.execute(
-            "INSERT INTO tasks (project_id, title, description, completed, created_at)
-             VALUES (?1, ?2, ?3, 0, ?4)",
+            "INSERT INTO tasks (project_id, title, description, completed, created_at, completed_at)
+             VALUES (?1, ?2, ?3, 0, ?4, NULL)",
             params![project.id, title, description, created_at],
         )?;
         let id = conn.last_insert_rowid();
@@ -252,6 +331,7 @@ impl Database {
             description,
             completed: false,
             created_at,
+            completed_at: None,
         })
     }
 
@@ -286,11 +366,15 @@ impl Database {
         };
 
         let sql = format!(
-            "SELECT t.id, t.project_id, p.name, t.title, t.description, t.completed, t.created_at
+            "SELECT t.id, t.project_id, p.name, t.title, t.description, t.completed, t.created_at, t.completed_at
              FROM tasks t
              JOIN projects p ON p.id = t.project_id
              {where_clause}
-             ORDER BY t.id DESC"
+             ORDER BY
+               t.completed ASC,
+               CASE WHEN t.completed = 0 THEN t.created_at END DESC,
+               CASE WHEN t.completed = 1 THEN COALESCE(t.completed_at, t.created_at) END DESC,
+               t.id DESC"
         );
 
         let mut stmt = conn.prepare(&sql)?;
@@ -324,15 +408,22 @@ impl Database {
             None => (existing.project_id, existing.project_name),
         };
 
+        let new_completed_at = match (existing.completed, new_completed) {
+            (false, true) => Some(now_iso()),
+            (true, false) => None,
+            _ => existing.completed_at,
+        };
+
         conn.execute(
             "UPDATE tasks
-             SET project_id = ?1, title = ?2, description = ?3, completed = ?4
-             WHERE id = ?5",
+             SET project_id = ?1, title = ?2, description = ?3, completed = ?4, completed_at = ?5
+             WHERE id = ?6",
             params![
                 new_project_id,
                 new_title,
                 new_description,
                 new_completed as i64,
+                new_completed_at,
                 id
             ],
         )?;
@@ -346,6 +437,7 @@ impl Database {
             description: new_description,
             completed: new_completed,
             created_at: existing.created_at,
+            completed_at: new_completed_at,
         })
     }
 
@@ -425,7 +517,7 @@ fn resolve_project_conn(
 
 fn get_task_conn(conn: &Connection, id: i64) -> Result<Task, DbError> {
     conn.query_row(
-        "SELECT t.id, t.project_id, p.name, t.title, t.description, t.completed, t.created_at
+        "SELECT t.id, t.project_id, p.name, t.title, t.description, t.completed, t.created_at, t.completed_at
          FROM tasks t
          JOIN projects p ON p.id = t.project_id
          WHERE t.id = ?1",
@@ -456,6 +548,7 @@ fn row_to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         description: row.get(4)?,
         completed: completed_int != 0,
         created_at: row.get(6)?,
+        completed_at: row.get(7)?,
     })
 }
 
@@ -482,12 +575,193 @@ mod tests {
         let path = dir.path().join("tasks.db");
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 2);
+        assert_eq!(db.schema_version().unwrap(), 4);
         drop(db);
 
         let reopened = Database::open(&path).unwrap();
-        assert_eq!(reopened.schema_version().unwrap(), 2);
+        assert_eq!(reopened.schema_version().unwrap(), 4);
         assert_eq!(reopened.list_projects().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn sets_preserves_and_clears_completed_at() {
+        let (_dir, db) = test_db();
+        let task = db
+            .create_task(CreateTaskInput {
+                title: "Track completion".into(),
+                description: String::new(),
+                project: None,
+                project_id: None,
+            })
+            .unwrap();
+        assert!(task.completed_at.is_none());
+
+        let done = db
+            .update_task(
+                task.id,
+                UpdateTaskInput {
+                    completed: Some(true),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(done.completed);
+        let done_ts = done.completed_at.clone().expect("completed_at should be set");
+
+        // Editing title while staying completed preserves completed_at
+        let edited = db
+            .update_task(
+                task.id,
+                UpdateTaskInput {
+                    title: Some("Still done".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(edited.completed_at.as_deref(), Some(done_ts.as_str()));
+
+        // Reopening clears completed_at
+        let reopened = db
+            .update_task(
+                task.id,
+                UpdateTaskInput {
+                    completed: Some(false),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(!reopened.completed);
+        assert!(reopened.completed_at.is_none());
+    }
+
+    #[test]
+    fn groups_and_sorts_open_and_completed_tasks() {
+        let (_dir, db) = test_db();
+
+        let p = db
+            .create_project(CreateProjectInput {
+                name: "Sorting".into(),
+            })
+            .unwrap();
+
+        {
+            let conn = db.conn.lock().unwrap();
+            let rows = [
+                (p.id, "Open oldest", 0, "2026-01-01T10:00:00Z", None),
+                (p.id, "Open newest", 0, "2026-01-03T10:00:00Z", None),
+                (p.id, "Open middle", 0, "2026-01-02T10:00:00Z", None),
+                (
+                    p.id,
+                    "Done early",
+                    1,
+                    "2026-01-05T10:00:00Z",
+                    Some("2026-01-10T10:00:00Z"),
+                ),
+                (
+                    p.id,
+                    "Done latest",
+                    1,
+                    "2026-01-01T08:00:00Z",
+                    Some("2026-01-12T10:00:00Z"),
+                ),
+                (
+                    p.id,
+                    "Done null fallback",
+                    1,
+                    "2026-01-11T10:00:00Z",
+                    None,
+                ),
+            ];
+            for (project_id, title, completed, created_at, completed_at) in rows {
+                conn.execute(
+                    "INSERT INTO tasks (project_id, title, description, completed, created_at, completed_at)
+                     VALUES (?1, ?2, '', ?3, ?4, ?5)",
+                    params![project_id, title, completed, created_at, completed_at],
+                )
+                .unwrap();
+            }
+        }
+
+        let all_titles: Vec<String> = db
+            .list_tasks(None, None)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
+        assert_eq!(
+            all_titles,
+            vec![
+                "Open newest",
+                "Open middle",
+                "Open oldest",
+                "Done latest",
+                "Done null fallback",
+                "Done early",
+            ]
+        );
+
+        let open_titles: Vec<String> = db
+            .list_tasks(Some(false), None)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
+        assert_eq!(open_titles, vec!["Open newest", "Open middle", "Open oldest"]);
+
+        let done_titles: Vec<String> = db
+            .list_tasks(Some(true), None)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
+        assert_eq!(
+            done_titles,
+            vec!["Done latest", "Done null fallback", "Done early"]
+        );
+    }
+
+    #[test]
+    fn revision_increments_on_every_mutation() {
+        let (_dir, db) = test_db();
+        let r0 = db.revision().unwrap();
+
+        let p = db
+            .create_project(CreateProjectInput {
+                name: "Live".into(),
+            })
+            .unwrap();
+        let r1 = db.revision().unwrap();
+        assert!(r1 > r0);
+
+        let t = db
+            .create_task(CreateTaskInput {
+                title: "Initial".into(),
+                description: String::new(),
+                project: Some(ProjectRef::Id(p.id)),
+                project_id: None,
+            })
+            .unwrap();
+        let r2 = db.revision().unwrap();
+        assert!(r2 > r1);
+
+        db.update_task(
+            t.id,
+            UpdateTaskInput {
+                title: Some("Edited".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let r3 = db.revision().unwrap();
+        assert!(r3 > r2);
+
+        db.delete_task(t.id).unwrap();
+        let r4 = db.revision().unwrap();
+        assert!(r4 > r3);
+
+        db.delete_project(&p.id.to_string()).unwrap();
+        let r5 = db.revision().unwrap();
+        assert!(r5 > r4);
     }
 
     #[test]
@@ -513,7 +787,7 @@ mod tests {
         }
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 2);
+        assert_eq!(db.schema_version().unwrap(), 4);
         let tasks = db.list_tasks(None, None).unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "Legacy task");

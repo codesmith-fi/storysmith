@@ -63,6 +63,7 @@ pub struct Task {
     pub description: String,
     pub completed: bool,
     pub created_at: String,
+    pub completed_at: Option<String>,
 }
 
 impl Task {
