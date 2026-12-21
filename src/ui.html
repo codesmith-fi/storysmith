@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Storysmith Tasks</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f1115;
+      --panel: #171a21;
+      --panel-hover: #1e222b;
+      --border: #2a2f3a;
+      --text: #e6e8ee;
+      --muted: #8b93a7;
+      --accent: #6ea8fe;
+      --accent-hover: #8bb9fe;
+      --danger: #f87171;
+      --done: #4ade80;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 2rem 1rem 4rem;
+    }
+
+    header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 1.5rem;
+      gap: 1rem;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.5rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .count {
+      color: var(--muted);
+      font-size: 0.875rem;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem;
+      margin-bottom: 1rem;
+    }
+
+    form.create-form {
+      display: grid;
+      gap: 0.65rem;
+    }
+
+    input[type="text"], textarea {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.55rem 0.7rem;
+      font: inherit;
+      font-size: 0.95rem;
+    }
+
+    input[type="text"]:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 54px;
+    }
+
+    button {
+      background: var(--panel-hover);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.45rem 0.85rem;
+      font: inherit;
+      font-size: 0.875rem;
+      cursor: pointer;
+    }
+
+    button:hover { border-color: var(--muted); }
+
+    button.primary {
+      background: var(--accent);
+      color: #0b0d12;
+      border-color: transparent;
+      font-weight: 600;
+    }
+
+    button.primary:hover { background: var(--accent-hover); }
+
+    button.danger {
+      color: var(--danger);
+      border-color: transparent;
+      background: transparent;
+    }
+
+    button.danger:hover {
+      background: rgba(248, 113, 113, 0.12);
+    }
+
+    .actions-row {
+      display: flex;
+      justify-content: flex-end;
+      gap: 0.5rem;
+    }
+
+    .filters {
+      display: flex;
+      gap: 0.4rem;
+      margin-bottom: 1rem;
+    }
+
+    .filters button.active {
+      background: var(--accent);
+      color: #0b0d12;
+      border-color: transparent;
+      font-weight: 600;
+    }
+
+    .error {
+      color: var(--danger);
+      font-size: 0.875rem;
+      margin: 0.25rem 0 0.75rem;
+      min-height: 1.2em;
+    }
+
+    .task-list {
+      display: grid;
+      gap: 0.65rem;
+    }
+
+    .task {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.85rem 1rem;
+      display: grid;
+      gap: 0.5rem;
+    }
+
+    .task-header {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.7rem;
+    }
+
+    .task-header input[type="checkbox"] {
+      margin-top: 0.25rem;
+      width: 1rem;
+      height: 1rem;
+      accent-color: var(--done);
+      cursor: pointer;
+    }
+
+    .task-body {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .task-title {
+      font-weight: 600;
+      word-break: break-word;
+    }
+
+    .task.completed .task-title {
+      text-decoration: line-through;
+      color: var(--muted);
+    }
+
+    .task-meta {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 0.1rem;
+    }
+
+    .task-desc {
+      margin: 0.35rem 0 0;
+      color: #c8cdd9;
+      font-size: 0.9rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .task-buttons {
+      display: flex;
+      gap: 0.25rem;
+      flex-shrink: 0;
+    }
+
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      padding: 2rem 1rem;
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+    }
+
+    .edit-form {
+      display: grid;
+      gap: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Storysmith Tasks</h1>
+      <span id="task-count" class="count">0 tasks</span>
+    </header>
+
+    <section class="card">
+      <form id="create-form" class="create-form">
+        <input id="new-title" type="text" placeholder="Task title..." required />
+        <textarea id="new-description" placeholder="Description (optional)"></textarea>
+        <div class="actions-row">
+          <button type="submit" class="primary">Add task</button>
+        </div>
+      </form>
+      <div id="error" class="error"></div>
+    </section>
+
+    <nav class="filters" aria-label="Filter tasks">
+      <button type="button" data-filter="all" class="active">All</button>
+      <button type="button" data-filter="open">Open</button>
+      <button type="button" data-filter="completed">Completed</button>
+    </nav>
+
+    <main id="task-list" class="task-list"></main>
+  </div>
+
+  <script>
+    const state = { filter: 'all', editingId: null, tasks: [] };
+
+    const els = {
+      form: document.getElementById('create-form'),
+      title: document.getElementById('new-title'),
+      desc: document.getElementById('new-description'),
+      error: document.getElementById('error'),
+      list: document.getElementById('task-list'),
+      count: document.getElementById('task-count'),
+      filters: Array.from(document.querySelectorAll('.filters button')),
+    };
+
+    function setError(msg) {
+      els.error.textContent = msg || '';
+    }
+
+    function formatDate(iso) {
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, {
+        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+        ...options,
+      });
+      if (!res.ok) {
+        let message = res.statusText;
+        try {
+          const data = await res.json();
+          if (data && data.error) message = data.error;
+        } catch (_) {}
+        throw new Error(message);
+      }
+      return res.status === 204 ? null : res.json();
+    }
+
+    async function loadTasks() {
+      const query = state.filter === 'open'
+        ? '?completed=false'
+        : state.filter === 'completed'
+          ? '?completed=true'
+          : '';
+      try {
+        state.tasks = await api('/api/tasks' + query);
+        setError('');
+        render();
+      } catch (err) {
+        setError(err.message);
+      }
+    }
+
+    function render() {
+      const count = state.tasks.length;
+      els.count.textContent = count === 1 ? '1 task' : `${count} tasks`;
+      els.list.replaceChildren();
+
+      if (count === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = 'No tasks in this view.';
+        els.list.appendChild(empty);
+        return;
+      }
+
+      for (const task of state.tasks) {
+        const card = document.createElement('article');
+        card.className = 'task' + (task.completed ? ' completed' : '');
+
+        if (state.editingId === task.id) {
+          const form = document.createElement('form');
+          form.className = 'edit-form';
+
+          const titleInput = document.createElement('input');
+          titleInput.type = 'text';
+          titleInput.value = task.title;
+          titleInput.required = true;
+
+          const descInput = document.createElement('textarea');
+          descInput.value = task.description;
+
+          const actions = document.createElement('div');
+          actions.className = 'actions-row';
+
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.textContent = 'Cancel';
+          cancelBtn.addEventListener('click', () => {
+            state.editingId = null;
+            render();
+          });
+
+          const saveBtn = document.createElement('button');
+          saveBtn.type = 'submit';
+          saveBtn.className = 'primary';
+          saveBtn.textContent = 'Save';
+
+          actions.append(cancelBtn, saveBtn);
+          form.append(titleInput, descInput, actions);
+          form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            try {
+              await api(`/api/tasks/${task.id}`, {
+                method: 'PUT',
+                body: JSON.stringify({
+                  title: titleInput.value,
+                  description: descInput.value,
+                }),
+              });
+              state.editingId = null;
+              await loadTasks();
+            } catch (err) {
+              setError(err.message);
+            }
+          });
+
+          card.appendChild(form);
+        } else {
+          const header = document.createElement('div');
+          header.className = 'task-header';
+
+          const checkbox = document.createElement('input');
+          checkbox.type = 'checkbox';
+          checkbox.checked = task.completed;
+          checkbox.title = task.completed ? 'Mark as open' : 'Mark as completed';
+          checkbox.addEventListener('change', async () => {
+            try {
+              await api(`/api/tasks/${task.id}`, {
+                method: 'PUT',
+                body: JSON.stringify({ completed: checkbox.checked }),
+              });
+              await loadTasks();
+            } catch (err) {
+              setError(err.message);
+            }
+          });
+
+          const body = document.createElement('div');
+          body.className = 'task-body';
+
+          const title = document.createElement('div');
+          title.className = 'task-title';
+          title.textContent = task.title;
+
+          const meta = document.createElement('div');
+          meta.className = 'task-meta';
+          meta.textContent = `${task.key} · ${formatDate(task.created_at)}`;
+
+          body.append(title, meta);
+
+          if (task.description) {
+            const desc = document.createElement('p');
+            desc.className = 'task-desc';
+            desc.textContent = task.description;
+            body.appendChild(desc);
+          }
+
+          const buttons = document.createElement('div');
+          buttons.className = 'task-buttons';
+
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.textContent = 'Edit';
+          editBtn.addEventListener('click', () => {
+            state.editingId = task.id;
+            render();
+          });
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'danger';
+          delBtn.textContent = 'Delete';
+          delBtn.addEventListener('click', async () => {
+            try {
+              await api(`/api/tasks/${task.id}`, { method: 'DELETE' });
+              await loadTasks();
+            } catch (err) {
+              setError(err.message);
+            }
+          });
+
+          buttons.append(editBtn, delBtn);
+          header.append(checkbox, body, buttons);
+          card.appendChild(header);
+        }
+
+        els.list.appendChild(card);
+      }
+    }
+
+    els.form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api('/api/tasks', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: els.title.value,
+            description: els.desc.value,
+          }),
+        });
+        els.title.value = '';
+        els.desc.value = '';
+        await loadTasks();
+      } catch (err) {
+        setError(err.message);
+      }
+    });
+
+    for (const btn of els.filters) {
+      btn.addEventListener('click', () => {
+        state.filter = btn.dataset.filter;
+        state.editingId = null;
+        for (const other of els.filters) {
+          other.classList.toggle('active', other === btn);
+        }
+        loadTasks();
+      });
+    }
+
+    loadTasks();
+  </script>
+</body>
+</html>
