@@ -5,14 +5,60 @@ use thiserror::Error;
 pub enum ModelError {
     #[error("title cannot be empty")]
     EmptyTitle,
+    #[error("project name cannot be empty")]
+    EmptyProjectName,
     #[error("invalid task id '{0}': expected an integer or 'TASK-<n>'")]
     InvalidTaskId(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Project {
+    pub id: i64,
+    pub name: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateProjectInput {
+    pub name: String,
+}
+
+impl CreateProjectInput {
+    pub fn validate(&self) -> Result<String, ModelError> {
+        let name = self.name.trim();
+        if name.is_empty() {
+            return Err(ModelError::EmptyProjectName);
+        }
+        Ok(name.to_string())
+    }
+}
+
+/// Identifies a project by either its numeric ID or its name.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum ProjectRef {
+    Id(i64),
+    Name(String),
+}
+
+impl ProjectRef {
+    pub fn from_query(raw: &str) -> Self {
+        let trimmed = raw.trim();
+        if let Ok(id) = trimmed.parse::<i64>()
+            && id > 0
+        {
+            return Self::Id(id);
+        }
+        Self::Name(trimmed.to_string())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Task {
     pub id: i64,
     pub key: String,
+    pub project_id: i64,
+    pub project_name: String,
     pub title: String,
     pub description: String,
     pub completed: bool,
@@ -30,15 +76,23 @@ pub struct CreateTaskInput {
     pub title: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub project: Option<ProjectRef>,
+    #[serde(default)]
+    pub project_id: Option<i64>,
 }
 
 impl CreateTaskInput {
-    pub fn validate(&self) -> Result<(String, String), ModelError> {
+    pub fn validate(&self) -> Result<(String, String, Option<ProjectRef>), ModelError> {
         let title = self.title.trim();
         if title.is_empty() {
             return Err(ModelError::EmptyTitle);
         }
-        Ok((title.to_string(), self.description.trim().to_string()))
+        let project = self
+            .project
+            .clone()
+            .or_else(|| self.project_id.map(ProjectRef::Id));
+        Ok((title.to_string(), self.description.trim().to_string(), project))
     }
 }
 
@@ -47,10 +101,16 @@ pub struct UpdateTaskInput {
     pub title: Option<String>,
     pub description: Option<String>,
     pub completed: Option<bool>,
+    #[serde(default)]
+    pub project: Option<ProjectRef>,
+    #[serde(default)]
+    pub project_id: Option<i64>,
 }
 
 impl UpdateTaskInput {
-    pub fn validate(&self) -> Result<(Option<String>, Option<String>, Option<bool>), ModelError> {
+    pub fn validate(
+        &self,
+    ) -> Result<(Option<String>, Option<String>, Option<bool>, Option<ProjectRef>), ModelError> {
         let title = match &self.title {
             Some(t) => {
                 let trimmed = t.trim();
@@ -62,7 +122,11 @@ impl UpdateTaskInput {
             None => None,
         };
         let description = self.description.as_ref().map(|d| d.trim().to_string());
-        Ok((title, description, self.completed))
+        let project = self
+            .project
+            .clone()
+            .or_else(|| self.project_id.map(ProjectRef::Id));
+        Ok((title, description, self.completed, project))
     }
 }
 
@@ -96,20 +160,30 @@ mod tests {
     }
 
     #[test]
-    fn validates_title() {
+    fn validates_title_and_project_name() {
         let empty = CreateTaskInput {
             title: "   ".into(),
             description: String::new(),
+            project: None,
+            project_id: None,
         };
         assert!(matches!(empty.validate(), Err(ModelError::EmptyTitle)));
 
         let valid = CreateTaskInput {
             title: "  Buy milk  ".into(),
             description: "  2 liters ".into(),
+            project: None,
+            project_id: Some(2),
         };
-        assert_eq!(
-            valid.validate().unwrap(),
-            ("Buy milk".to_string(), "2 liters".to_string())
-        );
+        let (t, d, p) = valid.validate().unwrap();
+        assert_eq!(t, "Buy milk");
+        assert_eq!(d, "2 liters");
+        assert!(matches!(p, Some(ProjectRef::Id(2))));
+
+        let empty_proj = CreateProjectInput { name: "  ".into() };
+        assert!(matches!(
+            empty_proj.validate(),
+            Err(ModelError::EmptyProjectName)
+        ));
     }
 }

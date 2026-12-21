@@ -57,8 +57,22 @@ async fn main() {
     };
 
     let result = match cli.command {
-        Command::Mcp => mcp::run_stdio(db).await,
-        Command::Ui { port } => web::serve(db, port).await,
+        Command::Mcp => {
+            eprintln!(
+                "storysmith mcp v{} starting (db={})",
+                env!("CARGO_PKG_VERSION"),
+                db_path.display()
+            );
+            mcp::run_stdio(db).await
+        }
+        Command::Ui { port } => {
+            eprintln!(
+                "storysmith ui v{} starting (db={})",
+                env!("CARGO_PKG_VERSION"),
+                db_path.display()
+            );
+            web::serve(db, port).await
+        }
     };
 
     if let Err(err) = result {

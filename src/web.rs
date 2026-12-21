@@ -3,28 +3,34 @@ use std::net::SocketAddr;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{delete, get};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::db::{Database, DbError};
-use crate::model::{CreateTaskInput, UpdateTaskInput, parse_task_id};
+use crate::model::{CreateProjectInput, CreateTaskInput, ProjectRef, UpdateTaskInput, parse_task_id};
 
 const INDEX_HTML: &str = include_str!("ui.html");
 
 #[derive(Deserialize)]
-struct ListQuery {
+struct ListTasksQuery {
     completed: Option<bool>,
+    project: Option<String>,
 }
 
 pub async fn serve(db: Database, port: u16) -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         .route("/", get(index))
+        .route("/api/projects", get(list_projects).post(create_project))
+        .route("/api/projects/{id}", delete(delete_project))
         .route("/api/tasks", get(list_tasks).post(create_task))
         .route(
             "/api/tasks/{id}",
-            get(get_task).put(update_task).patch(update_task).delete(delete_task),
+            get(get_task)
+                .put(update_task)
+                .patch(update_task)
+                .delete(delete_task),
         )
         .with_state(db);
 
@@ -39,11 +45,38 @@ async fn index() -> Html<&'static str> {
     Html(INDEX_HTML)
 }
 
+async fn list_projects(State(db): State<Database>) -> Result<Json<serde_json::Value>, ApiError> {
+    let projects = db.list_projects()?;
+    Ok(Json(json!(projects)))
+}
+
+async fn create_project(
+    State(db): State<Database>,
+    Json(input): Json<CreateProjectInput>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+    let project = db.create_project(input)?;
+    Ok((StatusCode::CREATED, Json(json!(project))))
+}
+
+async fn delete_project(
+    State(db): State<Database>,
+    Path(id_or_name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    db.delete_project(&id_or_name)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn list_tasks(
     State(db): State<Database>,
-    Query(query): Query<ListQuery>,
+    Query(query): Query<ListTasksQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let tasks = db.list_tasks(query.completed)?;
+    let project_ref = query
+        .project
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ProjectRef::from_query);
+    let tasks = db.list_tasks(query.completed, project_ref.as_ref())?;
     Ok(Json(json!(tasks)))
 }
 
@@ -94,7 +127,8 @@ impl From<DbError> for ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = match &self.0 {
-            DbError::NotFound(_) => StatusCode::NOT_FOUND,
+            DbError::NotFound(_) | DbError::ProjectNotFound(_) => StatusCode::NOT_FOUND,
+            DbError::ProjectAlreadyExists(_) | DbError::ProjectHasTasks(_) => StatusCode::CONFLICT,
             DbError::Model(_) => StatusCode::BAD_REQUEST,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };

@@ -1,10 +1,16 @@
+use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::db::Database;
-use crate::model::{CreateTaskInput, UpdateTaskInput, parse_task_id};
+use crate::model::{CreateProjectInput, CreateTaskInput, ProjectRef, UpdateTaskInput, parse_task_id};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
+
+fn log_stderr(msg: &str) {
+    let ts = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+    eprintln!("[{ts}] mcp: {msg}");
+}
 
 pub async fn run_stdio(db: Database) -> Result<(), Box<dyn std::error::Error>> {
     let stdin = tokio::io::stdin();
@@ -18,9 +24,12 @@ pub async fn run_stdio(db: Database) -> Result<(), Box<dyn std::error::Error>> {
         }
 
         let response = match serde_json::from_str::<Value>(trimmed) {
-            Ok(msg) => handle_message(&db, msg),
+            Ok(msg) => {
+                log_request(&msg);
+                handle_message(&db, msg)
+            }
             Err(err) => {
-                eprintln!("storysmith mcp: invalid JSON: {err}");
+                log_stderr(&format!("invalid JSON: {err}"));
                 Some(json_rpc_error(Value::Null, -32700, format!("Parse error: {err}")))
             }
         };
@@ -34,6 +43,29 @@ pub async fn run_stdio(db: Database) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+fn log_request(msg: &Value) {
+    let method = msg
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or("<missing>");
+    let id = msg
+        .get("id")
+        .map(Value::to_string)
+        .unwrap_or_else(|| "notification".to_string());
+
+    if method == "tools/call" {
+        let params = msg.get("params").unwrap_or(&Value::Null);
+        let name = params
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("<missing>");
+        let args = params.get("arguments").unwrap_or(&Value::Null);
+        log_stderr(&format!("-> id={id} tools/call {name} args={args}"));
+    } else {
+        log_stderr(&format!("-> id={id} {method}"));
+    }
 }
 
 fn handle_message(db: &Database, msg: Value) -> Option<Value> {
@@ -82,6 +114,9 @@ fn handle_tool_call(db: &Database, req_id: Value, params: &Value) -> Value {
         .unwrap_or_else(|| json!({}));
 
     let result = match name {
+        "create_project" => call_create_project(db, &args),
+        "list_projects" => call_list_projects(db),
+        "delete_project" => call_delete_project(db, &args),
         "create_task" => call_create_task(db, &args),
         "list_tasks" => call_list_tasks(db, &args),
         "get_task" => call_get_task(db, &args),
@@ -93,21 +128,49 @@ fn handle_tool_call(db: &Database, req_id: Value, params: &Value) -> Value {
     };
 
     match result {
-        Ok(text) => json_rpc_result(
-            req_id,
-            json!({
-                "content": [{ "type": "text", "text": text }],
-                "isError": false
-            }),
-        ),
-        Err(err_text) => json_rpc_result(
-            req_id,
-            json!({
-                "content": [{ "type": "text", "text": err_text }],
-                "isError": true
-            }),
-        ),
+        Ok(text) => {
+            log_stderr(&format!("<- id={req_id} {name} ok"));
+            json_rpc_result(
+                req_id,
+                json!({
+                    "content": [{ "type": "text", "text": text }],
+                    "isError": false
+                }),
+            )
+        }
+        Err(err_text) => {
+            log_stderr(&format!("<- id={req_id} {name} error: {err_text}"));
+            json_rpc_result(
+                req_id,
+                json!({
+                    "content": [{ "type": "text", "text": err_text }],
+                    "isError": true
+                }),
+            )
+        }
     }
+}
+
+fn call_create_project(db: &Database, args: &Value) -> Result<String, String> {
+    let input: CreateProjectInput =
+        serde_json::from_value(args.clone()).map_err(|e| format!("Invalid arguments: {e}"))?;
+    let project = db.create_project(input).map_err(|e| e.to_string())?;
+    serde_json::to_string_pretty(&project).map_err(|e| e.to_string())
+}
+
+fn call_list_projects(db: &Database) -> Result<String, String> {
+    let projects = db.list_projects().map_err(|e| e.to_string())?;
+    serde_json::to_string_pretty(&projects).map_err(|e| e.to_string())
+}
+
+fn call_delete_project(db: &Database, args: &Value) -> Result<String, String> {
+    let raw = match args.get("id_or_name") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => return Err("Missing required parameter 'id_or_name'".to_string()),
+    };
+    db.delete_project(&raw).map_err(|e| e.to_string())?;
+    Ok(format!("Deleted project '{raw}'"))
 }
 
 fn call_create_task(db: &Database, args: &Value) -> Result<String, String> {
@@ -119,7 +182,10 @@ fn call_create_task(db: &Database, args: &Value) -> Result<String, String> {
 
 fn call_list_tasks(db: &Database, args: &Value) -> Result<String, String> {
     let completed = args.get("completed").and_then(Value::as_bool);
-    let tasks = db.list_tasks(completed).map_err(|e| e.to_string())?;
+    let project = extract_project_ref(args);
+    let tasks = db
+        .list_tasks(completed, project.as_ref())
+        .map_err(|e| e.to_string())?;
     serde_json::to_string_pretty(&tasks).map_err(|e| e.to_string())
 }
 
@@ -138,6 +204,8 @@ fn call_update_task(db: &Database, args: &Value) -> Result<String, String> {
             .and_then(Value::as_str)
             .map(String::from),
         completed: args.get("completed").and_then(Value::as_bool),
+        project: extract_project_ref(args),
+        project_id: args.get("project_id").and_then(Value::as_i64),
     };
     let task = db.update_task(id, input).map_err(|e| e.to_string())?;
     serde_json::to_string_pretty(&task).map_err(|e| e.to_string())
@@ -147,6 +215,21 @@ fn call_delete_task(db: &Database, args: &Value) -> Result<String, String> {
     let id = extract_id(args)?;
     db.delete_task(id).map_err(|e| e.to_string())?;
     Ok(format!("Deleted TASK-{id}"))
+}
+
+fn extract_project_ref(args: &Value) -> Option<ProjectRef> {
+    match args.get("project") {
+        Some(Value::Number(n)) => n.as_i64().map(ProjectRef::Id),
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(ProjectRef::from_query(trimmed))
+            }
+        }
+        _ => None,
+    }
 }
 
 fn extract_id(args: &Value) -> Result<i64, String> {
@@ -182,24 +265,56 @@ fn json_rpc_error(id: Value, code: i64, message: impl Into<String>) -> Value {
 fn tool_definitions() -> Value {
     json!([
         {
+            "name": "create_project",
+            "description": "Create a new project (case-insensitive unique name).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "Project name (e.g. 'Void Drifter')" }
+                },
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "list_projects",
+            "description": "List all projects.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "delete_project",
+            "description": "Delete an empty project by numeric ID or name.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id_or_name": { "type": ["string", "integer"], "description": "Project ID or name" }
+                },
+                "required": ["id_or_name"]
+            }
+        },
+        {
             "name": "create_task",
-            "description": "Create a new task with a required title and optional description.",
+            "description": "Create a new task with a required title, optional description, and optional project (name or ID; auto-creates project by name if missing, defaults to 'General').",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "title": { "type": "string", "description": "Short task title" },
-                    "description": { "type": "string", "description": "Optional task details" }
+                    "description": { "type": "string", "description": "Optional task details" },
+                    "project": { "type": ["string", "integer"], "description": "Optional project name or ID" }
                 },
                 "required": ["title"]
             }
         },
         {
             "name": "list_tasks",
-            "description": "List tasks, optionally filtered by completion state.",
+            "description": "List tasks, optionally filtered by completion state and/or project.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "completed": { "type": "boolean", "description": "Filter for completed (true) or open (false) tasks" }
+                    "completed": { "type": "boolean", "description": "Filter for completed (true) or open (false) tasks" },
+                    "project": { "type": ["string", "integer"], "description": "Filter by project name or ID" }
                 }
             }
         },
@@ -216,14 +331,15 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "update_task",
-            "description": "Update a task's title, description, or completed flag.",
+            "description": "Update a task's title, description, completed flag, or move it to another project.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": { "type": ["string", "integer"], "description": "Task ID (e.g. 1 or 'TASK-1')" },
                     "title": { "type": "string", "description": "New task title" },
                     "description": { "type": "string", "description": "New task description" },
-                    "completed": { "type": "boolean", "description": "Completion status" }
+                    "completed": { "type": "boolean", "description": "Completion status" },
+                    "project": { "type": ["string", "integer"], "description": "Move task to project (name or ID)" }
                 },
                 "required": ["id"]
             }
@@ -248,7 +364,7 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn handles_mcp_lifecycle_and_tool_calls() {
+    fn handles_mcp_lifecycle_projects_and_tool_calls() {
         let dir = tempdir().unwrap();
         let db = Database::open(dir.path().join("tasks.db")).unwrap();
 
@@ -273,55 +389,113 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 8);
 
-        let created = handle_message(
+        let proj = handle_message(
             &db,
             json!({
                 "jsonrpc": "2.0",
                 "id": 3,
                 "method": "tools/call",
                 "params": {
-                    "name": "create_task",
-                    "arguments": { "title": "Write tests", "description": "MCP flow" }
+                    "name": "create_project",
+                    "arguments": { "name": "Void Drifter" }
                 }
             }),
         )
         .unwrap();
-        assert_eq!(created["result"]["isError"], false);
+        assert_eq!(proj["result"]["isError"], false);
 
-        let listed = handle_message(
+        let created = handle_message(
             &db,
             json!({
                 "jsonrpc": "2.0",
                 "id": 4,
                 "method": "tools/call",
-                "params": { "name": "list_tasks", "arguments": { "completed": false } }
+                "params": {
+                    "name": "create_task",
+                    "arguments": {
+                        "title": "Write tests",
+                        "description": "MCP flow",
+                        "project": "Void Drifter"
+                    }
+                }
             }),
         )
         .unwrap();
-        assert!(listed["result"]["content"][0]["text"].as_str().unwrap().contains("TASK-1"));
+        assert_eq!(created["result"]["isError"], false);
+        assert!(
+            created["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("\"project_name\": \"Void Drifter\"")
+        );
 
-        let updated = handle_message(
+        let listed = handle_message(
             &db,
             json!({
                 "jsonrpc": "2.0",
                 "id": 5,
                 "method": "tools/call",
                 "params": {
-                    "name": "update_task",
-                    "arguments": { "id": "TASK-1", "completed": true }
+                    "name": "list_tasks",
+                    "arguments": { "completed": false, "project": "void drifter" }
                 }
             }),
         )
         .unwrap();
-        assert_eq!(updated["result"]["isError"], false);
+        assert!(
+            listed["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("TASK-1")
+        );
+
+        let moved = handle_message(
+            &db,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {
+                    "name": "update_task",
+                    "arguments": {
+                        "id": "TASK-1",
+                        "completed": true,
+                        "project": "Storysmith Tasks"
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(moved["result"]["isError"], false);
+        assert!(
+            moved["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("\"project_name\": \"Storysmith Tasks\"")
+        );
+
+        let del_proj = handle_message(
+            &db,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {
+                    "name": "delete_project",
+                    "arguments": { "id_or_name": "Void Drifter" }
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(del_proj["result"]["isError"], false);
 
         let deleted = handle_message(
             &db,
             json!({
                 "jsonrpc": "2.0",
-                "id": 6,
+                "id": 8,
                 "method": "tools/call",
                 "params": { "name": "delete_task", "arguments": { "id": "TASK-1" } }
             }),
