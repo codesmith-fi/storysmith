@@ -1,9 +1,10 @@
 use std::net::SocketAddr;
 
-use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{delete, get};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
@@ -12,11 +13,17 @@ use crate::db::{Database, DbError};
 use crate::model::{CreateProjectInput, CreateTaskInput, ProjectRef, UpdateTaskInput, parse_task_id};
 
 const INDEX_HTML: &str = include_str!("ui.html");
+const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct ListTasksQuery {
     completed: Option<bool>,
     project: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UploadAttachmentQuery {
+    filename: Option<String>,
 }
 
 pub async fn serve(db: Database, port: u16) -> Result<(), Box<dyn std::error::Error>> {
@@ -32,6 +39,14 @@ pub async fn serve(db: Database, port: u16) -> Result<(), Box<dyn std::error::Er
                 .put(update_task)
                 .patch(update_task)
                 .delete(delete_task),
+        )
+        .route(
+            "/api/tasks/{id}/attachments",
+            post(upload_attachment).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
+        )
+        .route(
+            "/api/attachments/{id}",
+            get(download_attachment).delete(delete_attachment),
         )
         .with_state(db);
 
@@ -122,6 +137,49 @@ async fn delete_task(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn upload_attachment(
+    State(db): State<Database>,
+    Path(raw_id): Path<String>,
+    Query(query): Query<UploadAttachmentQuery>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+    let task_id = parse_task_id(&raw_id).map_err(DbError::from)?;
+    let filename = query.filename.as_deref().unwrap_or("attachment");
+    let mime_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.split(';').next().unwrap_or(s).trim());
+
+    let attachment = db.add_attachment(task_id, filename, mime_type, &body)?;
+    Ok((StatusCode::CREATED, Json(json!(attachment))))
+}
+
+async fn download_attachment(
+    State(db): State<Database>,
+    Path(attachment_id): Path<i64>,
+) -> Result<Response, ApiError> {
+    let (att, data) = db.get_attachment_data(attachment_id)?;
+    let disposition = format!("inline; filename=\"{}\"", att.filename);
+    Ok((
+        [
+            (header::CONTENT_TYPE, att.mime_type),
+            (header::CONTENT_DISPOSITION, disposition),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        data,
+    )
+        .into_response())
+}
+
+async fn delete_attachment(
+    State(db): State<Database>,
+    Path(attachment_id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    db.delete_attachment(attachment_id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 struct ApiError(DbError);
 
 impl From<DbError> for ApiError {
@@ -133,7 +191,9 @@ impl From<DbError> for ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = match &self.0 {
-            DbError::NotFound(_) | DbError::ProjectNotFound(_) => StatusCode::NOT_FOUND,
+            DbError::NotFound(_)
+            | DbError::AttachmentNotFound(_)
+            | DbError::ProjectNotFound(_) => StatusCode::NOT_FOUND,
             DbError::ProjectAlreadyExists(_) | DbError::ProjectHasTasks(_) => StatusCode::CONFLICT,
             DbError::Model(_) => StatusCode::BAD_REQUEST,
             _ => StatusCode::INTERNAL_SERVER_ERROR,

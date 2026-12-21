@@ -122,6 +122,7 @@ fn handle_tool_call(db: &Database, req_id: Value, params: &Value) -> Value {
         "get_task" => call_get_task(db, &args),
         "update_task" => call_update_task(db, &args),
         "delete_task" => call_delete_task(db, &args),
+        "delete_attachment" => call_delete_attachment(db, &args),
         _ => {
             return json_rpc_error(req_id, -32602, format!("Unknown tool: {name}"));
         }
@@ -176,7 +177,15 @@ fn call_delete_project(db: &Database, args: &Value) -> Result<String, String> {
 fn call_create_task(db: &Database, args: &Value) -> Result<String, String> {
     let input: CreateTaskInput =
         serde_json::from_value(args.clone()).map_err(|e| format!("Invalid arguments: {e}"))?;
-    let task = db.create_task(input).map_err(|e| e.to_string())?;
+    let mut task = db.create_task(input).map_err(|e| e.to_string())?;
+    let attachment_paths = extract_attachment_paths(args)?;
+    if !attachment_paths.is_empty() {
+        for path_str in attachment_paths {
+            db.add_attachment_from_path(task.id, std::path::Path::new(&path_str), None)
+                .map_err(|e| format!("Failed to attach '{path_str}': {e}"))?;
+        }
+        task = db.get_task(task.id).map_err(|e| e.to_string())?;
+    }
     serde_json::to_string_pretty(&task).map_err(|e| e.to_string())
 }
 
@@ -207,7 +216,15 @@ fn call_update_task(db: &Database, args: &Value) -> Result<String, String> {
         project: extract_project_ref(args),
         project_id: args.get("project_id").and_then(Value::as_i64),
     };
-    let task = db.update_task(id, input).map_err(|e| e.to_string())?;
+    let mut task = db.update_task(id, input).map_err(|e| e.to_string())?;
+    let attachment_paths = extract_attachment_paths(args)?;
+    if !attachment_paths.is_empty() {
+        for path_str in attachment_paths {
+            db.add_attachment_from_path(task.id, std::path::Path::new(&path_str), None)
+                .map_err(|e| format!("Failed to attach '{path_str}': {e}"))?;
+        }
+        task = db.get_task(task.id).map_err(|e| e.to_string())?;
+    }
     serde_json::to_string_pretty(&task).map_err(|e| e.to_string())
 }
 
@@ -215,6 +232,52 @@ fn call_delete_task(db: &Database, args: &Value) -> Result<String, String> {
     let id = extract_id(args)?;
     db.delete_task(id).map_err(|e| e.to_string())?;
     Ok(format!("Deleted TASK-{id}"))
+}
+
+fn call_delete_attachment(db: &Database, args: &Value) -> Result<String, String> {
+    let att_id = match args.get("attachment_id") {
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .filter(|&id| id > 0)
+            .ok_or_else(|| format!("Invalid attachment_id: {n}"))?,
+        Some(Value::String(s)) => s
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|&id| id > 0)
+            .ok_or_else(|| format!("Invalid attachment_id: {s}"))?,
+        _ => return Err("Missing required parameter 'attachment_id'".to_string()),
+    };
+    db.delete_attachment(att_id).map_err(|e| e.to_string())?;
+    Ok(format!("Deleted attachment {att_id}"))
+}
+
+fn extract_attachment_paths(args: &Value) -> Result<Vec<String>, String> {
+    match args.get("attachments") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                Ok(Vec::new())
+            } else {
+                Ok(vec![trimmed.to_string()])
+            }
+        }
+        Some(Value::Array(items)) => {
+            let mut paths = Vec::with_capacity(items.len());
+            for item in items {
+                let s = item
+                    .as_str()
+                    .ok_or_else(|| "Each attachment must be a file path string".to_string())?;
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    paths.push(trimmed.to_string());
+                }
+            }
+            Ok(paths)
+        }
+        _ => Err("Invalid 'attachments': expected a file path string or array of file paths".to_string()),
+    }
 }
 
 fn extract_project_ref(args: &Value) -> Option<ProjectRef> {
@@ -296,13 +359,18 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "create_task",
-            "description": "Create a new task with a required title, optional description, and optional project (name or ID; auto-creates project by name if missing, defaults to 'General').",
+            "description": "Create a new task with a required title, optional description, optional project (name or ID; auto-creates project by name if missing, defaults to 'General'), and optional attachments (list of local file paths).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "title": { "type": "string", "description": "Short task title" },
                     "description": { "type": "string", "description": "Optional task details" },
-                    "project": { "type": ["string", "integer"], "description": "Optional project name or ID" }
+                    "project": { "type": ["string", "integer"], "description": "Optional project name or ID" },
+                    "attachments": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional local file paths to attach (images or other files)"
+                    }
                 },
                 "required": ["title"]
             }
@@ -331,7 +399,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "update_task",
-            "description": "Update a task's title, description, completed flag, or move it to another project.",
+            "description": "Update a task's title, description, completed flag, move it to another project, or attach additional files.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -339,7 +407,12 @@ fn tool_definitions() -> Value {
                     "title": { "type": "string", "description": "New task title" },
                     "description": { "type": "string", "description": "New task description" },
                     "completed": { "type": "boolean", "description": "Completion status" },
-                    "project": { "type": ["string", "integer"], "description": "Move task to project (name or ID)" }
+                    "project": { "type": ["string", "integer"], "description": "Move task to project (name or ID)" },
+                    "attachments": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional local file paths to attach (images or other files)"
+                    }
                 },
                 "required": ["id"]
             }
@@ -353,6 +426,17 @@ fn tool_definitions() -> Value {
                     "id": { "type": ["string", "integer"], "description": "Task ID (e.g. 1 or 'TASK-1')" }
                 },
                 "required": ["id"]
+            }
+        },
+        {
+            "name": "delete_attachment",
+            "description": "Delete an attachment by its numeric attachment_id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "attachment_id": { "type": "integer", "description": "Attachment ID to delete" }
+                },
+                "required": ["attachment_id"]
             }
         }
     ])
@@ -389,7 +473,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 9);
 
         let proj = handle_message(
             &db,

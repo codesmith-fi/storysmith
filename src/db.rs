@@ -7,7 +7,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params, types::Value as SqlVa
 use thiserror::Error;
 
 use crate::model::{
-    CreateProjectInput, CreateTaskInput, ModelError, Project, ProjectRef, Task, UpdateTaskInput,
+    Attachment, CreateProjectInput, CreateTaskInput, ModelError, Project, ProjectRef, Task,
+    UpdateTaskInput, guess_mime_type,
 };
 
 pub const DEFAULT_PROJECT_NAME: &str = "General";
@@ -22,6 +23,8 @@ pub enum DbError {
     Model(#[from] ModelError),
     #[error("task not found: TASK-{0}")]
     NotFound(i64),
+    #[error("attachment not found: {0}")]
+    AttachmentNotFound(i64),
     #[error("project not found: {0}")]
     ProjectNotFound(String),
     #[error("project already exists: {0}")]
@@ -192,6 +195,37 @@ impl Database {
             tx.commit()?;
         }
 
+        if current_version < 5 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS attachments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                    filename TEXT NOT NULL,
+                    mime_type TEXT NOT NULL,
+                    size INTEGER NOT NULL,
+                    data BLOB NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_attachments_task_id ON attachments(task_id);
+
+                CREATE TRIGGER IF NOT EXISTS trg_attachments_insert_rev
+                AFTER INSERT ON attachments
+                BEGIN
+                    UPDATE meta SET revision = revision + 1 WHERE id = 1;
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_attachments_delete_rev
+                AFTER DELETE ON attachments
+                BEGIN
+                    UPDATE meta SET revision = revision + 1 WHERE id = 1;
+                END;
+
+                PRAGMA user_version = 5;",
+            )?;
+            tx.commit()?;
+        }
+
         Ok(())
     }
 
@@ -332,6 +366,7 @@ impl Database {
             completed: false,
             created_at,
             completed_at: None,
+            attachments: Vec::new(),
         })
     }
 
@@ -381,7 +416,9 @@ impl Database {
         let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), row_to_task)?;
         let mut tasks = Vec::new();
         for row in rows {
-            tasks.push(row?);
+            let mut task = row?;
+            task.attachments = list_attachments_conn(&conn, task.id)?;
+            tasks.push(task);
         }
 
         Ok(tasks)
@@ -428,6 +465,7 @@ impl Database {
             ],
         )?;
 
+        let attachments = list_attachments_conn(&conn, id)?;
         Ok(Task {
             id,
             key: Task::format_key(id),
@@ -438,6 +476,7 @@ impl Database {
             completed: new_completed,
             created_at: existing.created_at,
             completed_at: new_completed_at,
+            attachments,
         })
     }
 
@@ -446,6 +485,101 @@ impl Database {
         let affected = conn.execute("DELETE FROM tasks WHERE id = ?1", params![id])?;
         if affected == 0 {
             return Err(DbError::NotFound(id));
+        }
+        Ok(())
+    }
+
+    pub fn add_attachment(
+        &self,
+        task_id: i64,
+        filename: &str,
+        mime_type: Option<&str>,
+        data: &[u8],
+    ) -> Result<Attachment, DbError> {
+        let clean_name = sanitize_filename(filename);
+        let resolved_mime = mime_type
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "application/octet-stream")
+            .unwrap_or_else(|| guess_mime_type(&clean_name))
+            .to_string();
+        let size = data.len() as i64;
+        let created_at = now_iso();
+
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        let exists: Option<i64> = conn
+            .query_row("SELECT id FROM tasks WHERE id = ?1", params![task_id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if exists.is_none() {
+            return Err(DbError::NotFound(task_id));
+        }
+
+        conn.execute(
+            "INSERT INTO attachments (task_id, filename, mime_type, size, data, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![task_id, clean_name, resolved_mime, size, data, created_at],
+        )?;
+        let id = conn.last_insert_rowid();
+
+        Ok(Attachment {
+            id,
+            task_id,
+            filename: clean_name,
+            mime_type: resolved_mime,
+            size,
+            created_at,
+        })
+    }
+
+    pub fn add_attachment_from_path(
+        &self,
+        task_id: i64,
+        path: &Path,
+        override_filename: Option<&str>,
+    ) -> Result<Attachment, DbError> {
+        let data = std::fs::read(path)?;
+        let filename = override_filename
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| path.file_name().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "attachment".to_string());
+        self.add_attachment(task_id, &filename, None, &data)
+    }
+
+    pub fn get_attachment_data(&self, attachment_id: i64) -> Result<(Attachment, Vec<u8>), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        conn.query_row(
+            "SELECT id, task_id, filename, mime_type, size, created_at, data
+             FROM attachments
+             WHERE id = ?1",
+            params![attachment_id],
+            |row| {
+                let att = Attachment {
+                    id: row.get(0)?,
+                    task_id: row.get(1)?,
+                    filename: row.get(2)?,
+                    mime_type: row.get(3)?,
+                    size: row.get(4)?,
+                    created_at: row.get(5)?,
+                };
+                let data: Vec<u8> = row.get(6)?;
+                Ok((att, data))
+            },
+        )
+        .optional()?
+        .ok_or(DbError::AttachmentNotFound(attachment_id))
+    }
+
+    pub fn delete_attachment(&self, attachment_id: i64) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        let affected = conn.execute(
+            "DELETE FROM attachments WHERE id = ?1",
+            params![attachment_id],
+        )?;
+        if affected == 0 {
+            return Err(DbError::AttachmentNotFound(attachment_id));
         }
         Ok(())
     }
@@ -515,17 +649,61 @@ fn resolve_project_conn(
     }
 }
 
+fn sanitize_filename(raw: &str) -> String {
+    let base = std::path::Path::new(raw.trim())
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let cleaned: String = base
+        .chars()
+        .filter(|c| !c.is_control() && *c != '"' && *c != '\\' && *c != '/')
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "attachment".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn list_attachments_conn(conn: &Connection, task_id: i64) -> Result<Vec<Attachment>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, task_id, filename, mime_type, size, created_at
+         FROM attachments
+         WHERE task_id = ?1
+         ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map(params![task_id], |row| {
+        Ok(Attachment {
+            id: row.get(0)?,
+            task_id: row.get(1)?,
+            filename: row.get(2)?,
+            mime_type: row.get(3)?,
+            size: row.get(4)?,
+            created_at: row.get(5)?,
+        })
+    })?;
+    let mut items = Vec::new();
+    for row in rows {
+        items.push(row?);
+    }
+    Ok(items)
+}
+
 fn get_task_conn(conn: &Connection, id: i64) -> Result<Task, DbError> {
-    conn.query_row(
-        "SELECT t.id, t.project_id, p.name, t.title, t.description, t.completed, t.created_at, t.completed_at
-         FROM tasks t
-         JOIN projects p ON p.id = t.project_id
-         WHERE t.id = ?1",
-        params![id],
-        row_to_task,
-    )
-    .optional()?
-    .ok_or(DbError::NotFound(id))
+    let mut task = conn
+        .query_row(
+            "SELECT t.id, t.project_id, p.name, t.title, t.description, t.completed, t.created_at, t.completed_at
+             FROM tasks t
+             JOIN projects p ON p.id = t.project_id
+             WHERE t.id = ?1",
+            params![id],
+            row_to_task,
+        )
+        .optional()?
+        .ok_or(DbError::NotFound(id))?;
+    task.attachments = list_attachments_conn(conn, id)?;
+    Ok(task)
 }
 
 fn row_to_project(row: &Row<'_>) -> rusqlite::Result<Project> {
@@ -549,6 +727,7 @@ fn row_to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         completed: completed_int != 0,
         created_at: row.get(6)?,
         completed_at: row.get(7)?,
+        attachments: Vec::new(),
     })
 }
 
@@ -575,12 +754,58 @@ mod tests {
         let path = dir.path().join("tasks.db");
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 4);
+        assert_eq!(db.schema_version().unwrap(), 5);
         drop(db);
 
         let reopened = Database::open(&path).unwrap();
-        assert_eq!(reopened.schema_version().unwrap(), 4);
+        assert_eq!(reopened.schema_version().unwrap(), 5);
         assert_eq!(reopened.list_projects().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn attachment_crud_and_cascade_delete() {
+        let (dir, db) = test_db();
+        let task = db
+            .create_task(CreateTaskInput {
+                title: "Bug with screenshot".into(),
+                description: String::new(),
+                project: None,
+                project_id: None,
+            })
+            .unwrap();
+
+        let img_path = dir.path().join("shot.png");
+        let img_bytes = b"\x89PNG\r\n\x1a\nfake";
+        std::fs::write(&img_path, img_bytes).unwrap();
+
+        let rev_before = db.revision().unwrap();
+        let att1 = db.add_attachment_from_path(task.id, &img_path, None).unwrap();
+        assert_eq!(att1.filename, "shot.png");
+        assert_eq!(att1.mime_type, "image/png");
+        assert_eq!(att1.size, img_bytes.len() as i64);
+        assert!(db.revision().unwrap() > rev_before);
+
+        let att2 = db
+            .add_attachment(task.id, "crash.log", None, b"panic at line 10")
+            .unwrap();
+        assert_eq!(att2.mime_type, "text/plain; charset=utf-8");
+
+        let fetched = db.get_task(task.id).unwrap();
+        assert_eq!(fetched.attachments.len(), 2);
+
+        let (meta, data) = db.get_attachment_data(att1.id).unwrap();
+        assert_eq!(meta.filename, "shot.png");
+        assert_eq!(data, img_bytes);
+
+        db.delete_attachment(att2.id).unwrap();
+        assert_eq!(db.get_task(task.id).unwrap().attachments.len(), 1);
+
+        // Deleting task cascades attachment deletion
+        db.delete_task(task.id).unwrap();
+        assert!(matches!(
+            db.get_attachment_data(att1.id),
+            Err(DbError::AttachmentNotFound(_))
+        ));
     }
 
     #[test]
@@ -787,7 +1012,7 @@ mod tests {
         }
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 4);
+        assert_eq!(db.schema_version().unwrap(), 5);
         let tasks = db.list_tasks(None, None).unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "Legacy task");

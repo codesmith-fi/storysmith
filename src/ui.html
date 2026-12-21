@@ -365,14 +365,150 @@
       font-size: 0.76rem;
     }
 
-    .task-desc {
-      margin: 0.45rem 0 0;
+    .att-count {
+      color: var(--muted);
+      font-size: 0.76rem;
+    }
+
+    .task-details {
+      margin-top: 0.45rem;
       padding-top: 0.45rem;
       border-top: 1px solid var(--border);
+      display: grid;
+      gap: 0.6rem;
+    }
+
+    .task-desc {
+      margin: 0;
       color: #c8cdd9;
       font-size: 0.9rem;
       white-space: pre-wrap;
       word-break: break-word;
+    }
+
+    .attachments-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+      align-items: flex-start;
+    }
+
+    .att-item {
+      position: relative;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .att-item:hover {
+      border-color: var(--accent);
+    }
+
+    .att-image-link {
+      display: block;
+      text-decoration: none;
+      color: inherit;
+    }
+
+    .att-thumb {
+      display: block;
+      max-width: 220px;
+      max-height: 150px;
+      width: auto;
+      height: auto;
+      object-fit: cover;
+    }
+
+    .att-caption {
+      padding: 0.25rem 0.45rem;
+      font-size: 0.72rem;
+      color: var(--muted);
+      max-width: 220px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .att-file-link {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.45rem 1.8rem 0.45rem 0.65rem;
+      color: var(--text);
+      text-decoration: none;
+      font-size: 0.82rem;
+      max-width: 280px;
+    }
+
+    .att-file-icon {
+      font-size: 1rem;
+      flex-shrink: 0;
+    }
+
+    .att-file-meta {
+      min-width: 0;
+      display: grid;
+    }
+
+    .att-file-name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .att-file-size {
+      font-size: 0.7rem;
+      color: var(--muted);
+    }
+
+    .att-delete {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      border-radius: 999px;
+      background: rgba(15, 17, 21, 0.82);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.82rem;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .att-delete:hover {
+      color: var(--danger);
+      border-color: var(--danger);
+    }
+
+    .file-input-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.82rem;
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    .file-input-label:hover {
+      color: var(--text);
+    }
+
+    .file-input-label input[type="file"] {
+      max-width: 220px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .att-add-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
     }
 
     .task-buttons {
@@ -421,7 +557,13 @@
         <input id="new-title" type="text" placeholder="Task title..." required />
         <textarea id="new-description" placeholder="Description (optional)"></textarea>
         <div class="form-footer">
-          <select id="new-project" aria-label="Project"></select>
+          <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+            <select id="new-project" aria-label="Project"></select>
+            <label class="file-input-label" title="Attach images or files">
+              <span>📎</span>
+              <input id="new-files" type="file" multiple />
+            </label>
+          </div>
           <button type="submit" class="primary">Add task</button>
         </div>
       </form>
@@ -458,6 +600,7 @@
       title: document.getElementById('new-title'),
       desc: document.getElementById('new-description'),
       projectSelect: document.getElementById('new-project'),
+      newFiles: document.getElementById('new-files'),
       error: document.getElementById('error'),
       list: document.getElementById('task-list'),
       count: document.getElementById('task-count'),
@@ -473,6 +616,43 @@
     function formatDate(iso) {
       const d = new Date(iso);
       return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+    }
+
+    function formatBytes(bytes) {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function fileIcon(mime, filename) {
+      const lower = (filename || '').toLowerCase();
+      if (mime === 'application/pdf' || lower.endsWith('.pdf')) return '📄';
+      if (mime.startsWith('text/') || lower.endsWith('.log') || lower.endsWith('.json') || lower.endsWith('.md')) return '📋';
+      if (mime.includes('zip') || mime.includes('tar') || mime.includes('gzip')) return '📦';
+      if (mime.startsWith('audio/')) return '🎵';
+      if (mime.startsWith('video/')) return '🎬';
+      return '📎';
+    }
+
+    async function uploadFilesForTask(taskId, fileList) {
+      for (const file of Array.from(fileList)) {
+        const res = await fetch(
+          `/api/tasks/${taskId}/attachments?filename=${encodeURIComponent(file.name)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': file.type || 'application/octet-stream' },
+            body: file,
+          }
+        );
+        if (!res.ok) {
+          let message = res.statusText;
+          try {
+            const data = await res.json();
+            if (data && data.error) message = data.error;
+          } catch (_) {}
+          throw new Error(`Failed to upload "${file.name}": ${message}`);
+        }
+      }
     }
 
     async function api(path, options = {}) {
@@ -645,13 +825,16 @@
 
         card.appendChild(form);
       } else {
+        const attachments = Array.isArray(task.attachments) ? task.attachments : [];
         const hasDesc = Boolean(task.description && task.description.trim().length > 0);
-        const isExpanded = hasDesc && state.expandedIds.has(task.id);
-        if (hasDesc) card.classList.add('expandable');
+        const hasAttachments = attachments.length > 0;
+        const hasDetails = hasDesc || hasAttachments;
+        const isExpanded = hasDetails && state.expandedIds.has(task.id);
+        if (hasDetails) card.classList.add('expandable');
         if (isExpanded) card.classList.add('expanded');
 
         const toggleExpand = () => {
-          if (!hasDesc) return;
+          if (!hasDetails) return;
           if (state.expandedIds.has(task.id)) {
             state.expandedIds.delete(task.id);
           } else {
@@ -660,7 +843,7 @@
           renderTasks();
         };
 
-        if (hasDesc) {
+        if (hasDetails) {
           card.addEventListener('click', toggleExpand);
         }
 
@@ -691,7 +874,7 @@
         const titleRow = document.createElement('div');
         titleRow.className = 'task-title-row';
 
-        if (hasDesc) {
+        if (hasDetails) {
           const chevron = document.createElement('span');
           chevron.className = 'expand-chevron';
           chevron.setAttribute('aria-hidden', 'true');
@@ -716,6 +899,13 @@
 
         meta.append(badge, info);
 
+        if (hasAttachments) {
+          const attCount = document.createElement('span');
+          attCount.className = 'att-count';
+          attCount.textContent = `· 📎 ${attachments.length}`;
+          meta.append(attCount);
+        }
+
         if (task.completed && task.completed_at) {
           const doneInfo = document.createElement('span');
           doneInfo.className = 'completed-at';
@@ -726,11 +916,125 @@
         body.append(titleRow, meta);
 
         if (isExpanded) {
-          const desc = document.createElement('p');
-          desc.className = 'task-desc';
-          desc.textContent = task.description;
-          desc.addEventListener('click', (e) => e.stopPropagation());
-          body.appendChild(desc);
+          const details = document.createElement('div');
+          details.className = 'task-details';
+          details.addEventListener('click', (e) => e.stopPropagation());
+
+          if (hasDesc) {
+            const desc = document.createElement('p');
+            desc.className = 'task-desc';
+            desc.textContent = task.description;
+            details.appendChild(desc);
+          }
+
+          if (hasAttachments) {
+            const grid = document.createElement('div');
+            grid.className = 'attachments-grid';
+
+            for (const att of attachments) {
+              const item = document.createElement('div');
+              item.className = 'att-item';
+
+              const url = `/api/attachments/${att.id}`;
+              const isImage = att.mime_type && att.mime_type.startsWith('image/');
+
+              if (isImage) {
+                const link = document.createElement('a');
+                link.className = 'att-image-link';
+                link.href = url;
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.title = `${att.filename} (${formatBytes(att.size)})`;
+
+                const img = document.createElement('img');
+                img.className = 'att-thumb';
+                img.src = url;
+                img.alt = att.filename;
+                img.loading = 'lazy';
+
+                const cap = document.createElement('div');
+                cap.className = 'att-caption';
+                cap.textContent = `${att.filename} · ${formatBytes(att.size)}`;
+
+                link.append(img, cap);
+                item.appendChild(link);
+              } else {
+                const link = document.createElement('a');
+                link.className = 'att-file-link';
+                link.href = url;
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.title = `Open ${att.filename}`;
+
+                const icon = document.createElement('span');
+                icon.className = 'att-file-icon';
+                icon.textContent = fileIcon(att.mime_type || '', att.filename);
+
+                const fmeta = document.createElement('span');
+                fmeta.className = 'att-file-meta';
+
+                const fname = document.createElement('span');
+                fname.className = 'att-file-name';
+                fname.textContent = att.filename;
+
+                const fsize = document.createElement('span');
+                fsize.className = 'att-file-size';
+                fsize.textContent = formatBytes(att.size);
+
+                fmeta.append(fname, fsize);
+                link.append(icon, fmeta);
+                item.appendChild(link);
+              }
+
+              const rmBtn = document.createElement('button');
+              rmBtn.type = 'button';
+              rmBtn.className = 'att-delete';
+              rmBtn.title = `Remove ${att.filename}`;
+              rmBtn.textContent = '×';
+              rmBtn.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                try {
+                  await api(`/api/attachments/${att.id}`, { method: 'DELETE' });
+                  await loadTasks();
+                } catch (err) {
+                  setError(err.message);
+                }
+              });
+
+              item.appendChild(rmBtn);
+              grid.appendChild(item);
+            }
+
+            details.appendChild(grid);
+          }
+
+          const addRow = document.createElement('div');
+          addRow.className = 'att-add-row';
+
+          const addLabel = document.createElement('label');
+          addLabel.className = 'file-input-label';
+          addLabel.textContent = '+ Attach file';
+
+          const fileInput = document.createElement('input');
+          fileInput.type = 'file';
+          fileInput.multiple = true;
+          fileInput.style.display = 'none';
+          fileInput.addEventListener('change', async () => {
+            if (!fileInput.files || fileInput.files.length === 0) return;
+            try {
+              await uploadFilesForTask(task.id, fileInput.files);
+              state.expandedIds.add(task.id);
+              await loadTasks();
+            } catch (err) {
+              setError(err.message);
+            }
+          });
+
+          addLabel.appendChild(fileInput);
+          addRow.appendChild(addLabel);
+          details.appendChild(addRow);
+
+          body.appendChild(details);
         }
 
         const buttons = document.createElement('div');
@@ -833,12 +1137,17 @@
         if (els.projectSelect.value) {
           payload.project_id = Number(els.projectSelect.value);
         }
-        await api('/api/tasks', {
+        const created = await api('/api/tasks', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
+        if (els.newFiles.files && els.newFiles.files.length > 0) {
+          await uploadFilesForTask(created.id, els.newFiles.files);
+          state.expandedIds.add(created.id);
+        }
         els.title.value = '';
         els.desc.value = '';
+        els.newFiles.value = '';
         await loadTasks();
       } catch (err) {
         setError(err.message);
