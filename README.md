@@ -9,6 +9,8 @@ Tell to agent: "Add new project Void Drifter and then add new task: Highscore vi
 ![Storysmith Web UI - Task attachments](assets/screenshot3.png)
 ![Storysmith Web UI - Task comments](assets/screenshot2.png)
 
+For example. I use this MCP as a shared context and a handover tool between two different coding agents. 
+
 ## Features
 
 - **Multi-project support** with case-insensitive unique project names and `RESTRICT` deletion while tasks exist.
