@@ -1,8 +1,21 @@
 # storysmith
 
-Single self-contained Rust binary backed by SQLite (`rusqlite` with `bundled` + `WAL` mode) providing both an **MCP stdio server** and a **built-in Web UI**.
+A single self-contained **Rust** binary backed by **SQLite** (`rusqlite` with `bundled` + `WAL` mode) that provides both an **MCP stdio server** and a **built-in Web UI** — designed as a lightweight, local task tracker and shared handover context between humans and coding agents.
+
+## Features
+
+- **Multi-project support** with case-insensitive unique project names and `RESTRICT` deletion while tasks exist.
+- **Task management** with human-readable keys (`TASK-1`, `TASK-2`, …), completion timestamps (`completed_at`), open-first grouping/sorting, and compact expandable rows.
+- **Comment / handover threads** on every task with optional author names so agents and developers can log progress without overwriting the task description.
+- **Image & file attachments** on both tasks and comments (stored as SQLite `BLOB`s with `ON DELETE CASCADE`; images render as clickable thumbnails, other files as icons with sizes).
+- **Sanitized Markdown rendering** in task descriptions and comments (pure DOM-node renderer, zero `innerHTML`, strict URL allowlist: `https://`, `http://`, `mailto:`, `/`).
+- **Live auto-refresh** in the Web UI backed by SQLite `meta.revision` triggers (`GET /api/revision`), preserving open rows and in-progress edits/replies across both Web UI and MCP writes.
+- **Automatic versioned migrations** (`PRAGMA user_version`, currently v7) executed transactionally on startup.
+- **Zero external frontend dependencies** — the dark single-page UI is embedded directly into the binary via `include_str!`.
 
 ## Build & Test
+
+Requires a Rust toolchain (edition 2024).
 
 ```bash
 cargo test
@@ -11,62 +24,117 @@ cargo build --release
 
 The compiled binary is written to `target/release/storysmith`.
 
-## CLI Usage
+## Quick Start
 
-Both modes accept `--db <path>` or the `TASKMANAGER_DB` environment variable.  
-If omitted, the database defaults to `~/.local/share/taskmanager/tasks.db` (or `./tasks.db` if `HOME` is unset).
+Two helper scripts are included. Both automatically build `target/release/storysmith` if missing or outdated, and apply any pending SQLite migrations on startup.
 
 ```bash
-# Run the MCP JSON-RPC 2.0 server over stdio
+# Run the MCP JSON-RPC 2.0 server over stdio (build output redirected to stderr)
 ./start_mcp_server.sh
 
 # Start the local Web UI on http://127.0.0.1:3030 (override with PORT=...)
 ./start_local_webui.sh
 ```
 
-Both scripts automatically build `target/release/storysmith` if missing or outdated, and `storysmith` runs versioned SQLite migrations (`PRAGMA user_version`) inside transactions on startup. In `start_mcp_server.sh`, all build output is redirected to `stderr` to keep MCP `stdout` strictly clean.
-
-You can also invoke the compiled binary directly:
+Or run the binary directly:
 
 ```bash
-# Run the MCP JSON-RPC 2.0 server over stdio
 ./target/release/storysmith mcp
-
-# Start the local Web UI on http://127.0.0.1:3030
 ./target/release/storysmith ui --port 3030
 ```
 
-## Antigravity `mcp_config.json`
+### Configuration
 
-Add this to `~/.gemini/config/mcp_config.json`:
+- `--db <path>` or `TASKMANAGER_DB` env var — path to the SQLite database file.
+  - Defaults to `~/.local/share/taskmanager/tasks.db` (or `./tasks.db` if `HOME` is unset).
+- `PORT` env var (for `start_local_webui.sh`) or `--port <port>` — Web UI port on `127.0.0.1` (default `3030`).
+
+## MCP Setup (`mcp_config.json`)
+
+Add `storysmith` to your MCP client configuration (for Antigravity: `~/.gemini/config/mcp_config.json`):
 
 ```json
 {
   "mcpServers": {
     "storysmith": {
-      "command": "/home/erno/Projects/code/storysmith/target/release/storysmith",
+      "command": "/path/to/storysmith/target/release/storysmith",
       "args": ["mcp"],
       "env": {
-        "TASKMANAGER_DB": "/home/erno/.local/share/taskmanager/tasks.db"
+        "TASKMANAGER_DB": "/path/to/tasks.db"
       }
     }
   }
 }
 ```
 
-## MCP Tools
+Alternatively, point `"command"` to `"/path/to/storysmith/start_mcp_server.sh"` with `"args": []` to rebuild automatically when sources change.
 
-- `create_task(title, description?)`
-- `list_tasks(completed?)`
-- `get_task(id)` — accepts integer ID (e.g. `1`) or key (e.g. `"TASK-1"`)
-- `update_task(id, title?, description?, completed?)`
-- `delete_task(id)`
+> **Notes**
+> - `stdout` is strictly reserved for JSON-RPC 2.0 messages. Startup info (`db=...`) and request/response logs are written to `stderr`.
+> - If you rebuild the binary while an MCP client already has the server running, restart the MCP server/client so it switches to the new binary.
+
+## MCP Tools Reference
+
+All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed key (e.g. `"TASK-22"`, case-insensitive). Project references (`project`, `id_or_name`) accept either a numeric ID or a project name (case-insensitive).
+
+### Projects
+
+| Tool | Parameters | Description |
+| --- | --- | --- |
+| `create_project` | `name` *(string, required)* | Create a new project (case-insensitive unique name). |
+| `list_projects` | *(none)* | List all projects sorted alphabetically. |
+| `delete_project` | `id_or_name` *(string \| integer, required)* | Delete an empty project. Fails if tasks still belong to it. |
+
+### Tasks
+
+| Tool | Parameters | Description |
+| --- | --- | --- |
+| `create_task` | `title` *(string, required)*<br>`description?` *(string)*<br>`project?` *(string \| integer)*<br>`attachments?` *(string[])* | Create a task. Defaults to project `"General"`; passing a missing project name auto-creates it. `attachments` takes local file paths. |
+| `list_tasks` | `completed?` *(boolean)*<br>`project?` *(string \| integer)* | List tasks ordered open-first (`created_at DESC`), then completed (`completed_at DESC`). Includes `attachments` and `comments`. |
+| `get_task` | `id` *(string \| integer, required)* | Fetch a single task with its metadata, `attachments`, and `comments`. |
+| `update_task` | `id` *(string \| integer, required)*<br>`title?` *(string)*<br>`description?` *(string)*<br>`completed?` *(boolean)*<br>`project?` *(string \| integer)*<br>`attachments?` *(string[])* | Update fields, toggle completion (sets/clears `completed_at`), move between projects, or attach additional files. |
+| `delete_task` | `id` *(string \| integer, required)* | Delete a task and cascade-delete its comments and attachments. |
+
+### Comments & Attachments
+
+| Tool | Parameters | Description |
+| --- | --- | --- |
+| `add_comment` | `id` *(string \| integer, required)*<br>`body` *(string, required)*<br>`author?` *(string)*<br>`attachments?` *(string[])* | Append a Markdown comment or handover note to a task thread, optionally attaching local files. |
+| `delete_comment` | `comment_id` *(integer, required)* | Delete a comment and cascade-delete its attachments. |
+| `delete_attachment` | `attachment_id` *(integer, required)* | Delete a task or comment attachment by ID. |
 
 ## REST API (Web UI Mode)
 
-- `GET /` — embedded dark/minimal single-page UI (zero external dependencies)
-- `GET /api/tasks?completed=true|false`
-- `POST /api/tasks`
-- `GET /api/tasks/{id}`
-- `PUT /api/tasks/{id}` (and `PATCH /api/tasks/{id}`)
-- `DELETE /api/tasks/{id}`
+### UI & Sync
+- `GET /` — embedded single-page Web UI (includes an **Instructions** quick-reference modal).
+- `GET /api/revision` — returns `{ "revision": <n> }`, incremented by SQLite triggers on every mutation.
+
+### Projects
+- `GET /api/projects` — list all projects.
+- `POST /api/projects` — create a project (`{ "name": "..." }`).
+- `DELETE /api/projects/{id}` — delete an empty project by ID or name.
+
+### Tasks
+- `GET /api/tasks?completed=true|false&project=<id_or_name>` — list tasks with optional filters.
+- `POST /api/tasks` — create a task (`{ "title": "...", "description?": "...", "project?": "...", "project_id?": 1 }`).
+- `GET /api/tasks/{id}` — get a single task (with `attachments` and `comments`).
+- `PUT /api/tasks/{id}` / `PATCH /api/tasks/{id}` — update a task.
+- `DELETE /api/tasks/{id}` — delete a task (cascades comments and attachments).
+
+### Comments
+- `GET /api/tasks/{id}/comments` — list comments for a task.
+- `POST /api/tasks/{id}/comments` — add a comment (`{ "author?": "...", "body": "..." }`).
+- `DELETE /api/comments/{id}` — delete a comment (cascades its attachments).
+
+### Attachments
+- `POST /api/tasks/{id}/attachments?filename=<name>` — upload raw binary body (max 25 MB) to a task.
+- `POST /api/comments/{id}/attachments?filename=<name>` — upload raw binary body (max 25 MB) to a comment.
+- `GET /api/attachments/{id}` — serve attachment inline with `Content-Type` and `X-Content-Type-Options: nosniff`.
+- `DELETE /api/attachments/{id}` — delete an attachment.
+
+## Security Notes
+
+- The Web UI binds strictly to `127.0.0.1` (localhost only).
+- Uploaded filenames are sanitized to strip path separators, quotes, and control characters.
+- Task descriptions and comments are rendered via a pure DOM-node Markdown parser with no `innerHTML`, ensuring raw HTML/scripts are always displayed as literal text and link schemes are restricted to `https://`, `http://`, `mailto:`, and relative `/` paths.
+- Attachment downloads include `X-Content-Type-Options: nosniff`.

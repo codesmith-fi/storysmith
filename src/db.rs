@@ -7,8 +7,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params, types::Value as SqlVa
 use thiserror::Error;
 
 use crate::model::{
-    Attachment, CreateProjectInput, CreateTaskInput, ModelError, Project, ProjectRef, Task,
-    UpdateTaskInput, guess_mime_type,
+    Attachment, Comment, CreateCommentInput, CreateProjectInput, CreateTaskInput, ModelError,
+    Project, ProjectRef, Task, UpdateTaskInput, guess_mime_type,
 };
 
 pub const DEFAULT_PROJECT_NAME: &str = "General";
@@ -25,6 +25,8 @@ pub enum DbError {
     NotFound(i64),
     #[error("attachment not found: {0}")]
     AttachmentNotFound(i64),
+    #[error("comment not found: {0}")]
+    CommentNotFound(i64),
     #[error("project not found: {0}")]
     ProjectNotFound(String),
     #[error("project already exists: {0}")]
@@ -226,6 +228,56 @@ impl Database {
             tx.commit()?;
         }
 
+        if current_version < 6 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS comments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                    author TEXT NOT NULL DEFAULT '',
+                    body TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_comments_task_id ON comments(task_id);
+
+                CREATE TRIGGER IF NOT EXISTS trg_comments_insert_rev
+                AFTER INSERT ON comments
+                BEGIN
+                    UPDATE meta SET revision = revision + 1 WHERE id = 1;
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_comments_delete_rev
+                AFTER DELETE ON comments
+                BEGIN
+                    UPDATE meta SET revision = revision + 1 WHERE id = 1;
+                END;
+
+                PRAGMA user_version = 6;",
+            )?;
+            tx.commit()?;
+        }
+
+        if current_version < 7 {
+            let tx = conn.transaction()?;
+            let has_comment_id: bool = tx
+                .prepare("PRAGMA table_info(attachments);")?
+                .query_map([], |row| row.get::<_, String>(1))?
+                .filter_map(Result::ok)
+                .any(|col| col == "comment_id");
+
+            if !has_comment_id {
+                tx.execute_batch(
+                    "ALTER TABLE attachments ADD COLUMN comment_id INTEGER REFERENCES comments(id) ON DELETE CASCADE;",
+                )?;
+            }
+
+            tx.execute_batch(
+                "CREATE INDEX IF NOT EXISTS idx_attachments_comment_id ON attachments(comment_id);
+                 PRAGMA user_version = 7;",
+            )?;
+            tx.commit()?;
+        }
+
         Ok(())
     }
 
@@ -367,6 +419,7 @@ impl Database {
             created_at,
             completed_at: None,
             attachments: Vec::new(),
+            comments: Vec::new(),
         })
     }
 
@@ -418,6 +471,7 @@ impl Database {
         for row in rows {
             let mut task = row?;
             task.attachments = list_attachments_conn(&conn, task.id)?;
+            task.comments = list_comments_conn(&conn, task.id)?;
             tasks.push(task);
         }
 
@@ -466,6 +520,7 @@ impl Database {
         )?;
 
         let attachments = list_attachments_conn(&conn, id)?;
+        let comments = list_comments_conn(&conn, id)?;
         Ok(Task {
             id,
             key: Task::format_key(id),
@@ -477,6 +532,7 @@ impl Database {
             created_at: existing.created_at,
             completed_at: new_completed_at,
             attachments,
+            comments,
         })
     }
 
@@ -516,8 +572,8 @@ impl Database {
         }
 
         conn.execute(
-            "INSERT INTO attachments (task_id, filename, mime_type, size, data, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO attachments (task_id, comment_id, filename, mime_type, size, data, created_at)
+             VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6)",
             params![task_id, clean_name, resolved_mime, size, data, created_at],
         )?;
         let id = conn.last_insert_rowid();
@@ -525,6 +581,7 @@ impl Database {
         Ok(Attachment {
             id,
             task_id,
+            comment_id: None,
             filename: clean_name,
             mime_type: resolved_mime,
             size,
@@ -548,10 +605,78 @@ impl Database {
         self.add_attachment(task_id, &filename, None, &data)
     }
 
+    pub fn add_comment_attachment(
+        &self,
+        comment_id: i64,
+        filename: &str,
+        mime_type: Option<&str>,
+        data: &[u8],
+    ) -> Result<Attachment, DbError> {
+        let clean_name = sanitize_filename(filename);
+        let resolved_mime = mime_type
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "application/octet-stream")
+            .unwrap_or_else(|| guess_mime_type(&clean_name))
+            .to_string();
+        let size = data.len() as i64;
+        let created_at = now_iso();
+
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        let task_id: i64 = conn
+            .query_row(
+                "SELECT task_id FROM comments WHERE id = ?1",
+                params![comment_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(DbError::CommentNotFound(comment_id))?;
+
+        conn.execute(
+            "INSERT INTO attachments (task_id, comment_id, filename, mime_type, size, data, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                task_id,
+                comment_id,
+                clean_name,
+                resolved_mime,
+                size,
+                data,
+                created_at
+            ],
+        )?;
+        let id = conn.last_insert_rowid();
+
+        Ok(Attachment {
+            id,
+            task_id,
+            comment_id: Some(comment_id),
+            filename: clean_name,
+            mime_type: resolved_mime,
+            size,
+            created_at,
+        })
+    }
+
+    pub fn add_comment_attachment_from_path(
+        &self,
+        comment_id: i64,
+        path: &Path,
+        override_filename: Option<&str>,
+    ) -> Result<Attachment, DbError> {
+        let data = std::fs::read(path)?;
+        let filename = override_filename
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| path.file_name().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "attachment".to_string());
+        self.add_comment_attachment(comment_id, &filename, None, &data)
+    }
+
     pub fn get_attachment_data(&self, attachment_id: i64) -> Result<(Attachment, Vec<u8>), DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
         conn.query_row(
-            "SELECT id, task_id, filename, mime_type, size, created_at, data
+            "SELECT id, task_id, comment_id, filename, mime_type, size, created_at, data
              FROM attachments
              WHERE id = ?1",
             params![attachment_id],
@@ -559,12 +684,13 @@ impl Database {
                 let att = Attachment {
                     id: row.get(0)?,
                     task_id: row.get(1)?,
-                    filename: row.get(2)?,
-                    mime_type: row.get(3)?,
-                    size: row.get(4)?,
-                    created_at: row.get(5)?,
+                    comment_id: row.get(2)?,
+                    filename: row.get(3)?,
+                    mime_type: row.get(4)?,
+                    size: row.get(5)?,
+                    created_at: row.get(6)?,
                 };
-                let data: Vec<u8> = row.get(6)?;
+                let data: Vec<u8> = row.get(7)?;
                 Ok((att, data))
             },
         )
@@ -580,6 +706,59 @@ impl Database {
         )?;
         if affected == 0 {
             return Err(DbError::AttachmentNotFound(attachment_id));
+        }
+        Ok(())
+    }
+
+    pub fn add_comment(&self, task_id: i64, input: CreateCommentInput) -> Result<Comment, DbError> {
+        let (author, body) = input.validate()?;
+        let created_at = now_iso();
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+
+        let exists: Option<i64> = conn
+            .query_row("SELECT id FROM tasks WHERE id = ?1", params![task_id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if exists.is_none() {
+            return Err(DbError::NotFound(task_id));
+        }
+
+        conn.execute(
+            "INSERT INTO comments (task_id, author, body, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![task_id, author, body, created_at],
+        )?;
+        let id = conn.last_insert_rowid();
+
+        Ok(Comment {
+            id,
+            task_id,
+            author,
+            body,
+            created_at,
+            attachments: Vec::new(),
+        })
+    }
+
+    pub fn list_comments(&self, task_id: i64) -> Result<Vec<Comment>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        let exists: Option<i64> = conn
+            .query_row("SELECT id FROM tasks WHERE id = ?1", params![task_id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if exists.is_none() {
+            return Err(DbError::NotFound(task_id));
+        }
+        list_comments_conn(&conn, task_id)
+    }
+
+    pub fn delete_comment(&self, comment_id: i64) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        let affected = conn.execute("DELETE FROM comments WHERE id = ?1", params![comment_id])?;
+        if affected == 0 {
+            return Err(DbError::CommentNotFound(comment_id));
         }
         Ok(())
     }
@@ -668,24 +847,71 @@ fn sanitize_filename(raw: &str) -> String {
 
 fn list_attachments_conn(conn: &Connection, task_id: i64) -> Result<Vec<Attachment>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT id, task_id, filename, mime_type, size, created_at
+        "SELECT id, task_id, comment_id, filename, mime_type, size, created_at
          FROM attachments
+         WHERE task_id = ?1 AND comment_id IS NULL
+         ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map(params![task_id], row_to_attachment)?;
+    let mut items = Vec::new();
+    for row in rows {
+        items.push(row?);
+    }
+    Ok(items)
+}
+
+fn list_comment_attachments_conn(
+    conn: &Connection,
+    comment_id: i64,
+) -> Result<Vec<Attachment>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, task_id, comment_id, filename, mime_type, size, created_at
+         FROM attachments
+         WHERE comment_id = ?1
+         ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map(params![comment_id], row_to_attachment)?;
+    let mut items = Vec::new();
+    for row in rows {
+        items.push(row?);
+    }
+    Ok(items)
+}
+
+fn row_to_attachment(row: &Row<'_>) -> rusqlite::Result<Attachment> {
+    Ok(Attachment {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        comment_id: row.get(2)?,
+        filename: row.get(3)?,
+        mime_type: row.get(4)?,
+        size: row.get(5)?,
+        created_at: row.get(6)?,
+    })
+}
+
+fn list_comments_conn(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, task_id, author, body, created_at
+         FROM comments
          WHERE task_id = ?1
          ORDER BY id ASC",
     )?;
     let rows = stmt.query_map(params![task_id], |row| {
-        Ok(Attachment {
+        Ok(Comment {
             id: row.get(0)?,
             task_id: row.get(1)?,
-            filename: row.get(2)?,
-            mime_type: row.get(3)?,
-            size: row.get(4)?,
-            created_at: row.get(5)?,
+            author: row.get(2)?,
+            body: row.get(3)?,
+            created_at: row.get(4)?,
+            attachments: Vec::new(),
         })
     })?;
     let mut items = Vec::new();
     for row in rows {
-        items.push(row?);
+        let mut comment = row?;
+        comment.attachments = list_comment_attachments_conn(conn, comment.id)?;
+        items.push(comment);
     }
     Ok(items)
 }
@@ -703,6 +929,7 @@ fn get_task_conn(conn: &Connection, id: i64) -> Result<Task, DbError> {
         .optional()?
         .ok_or(DbError::NotFound(id))?;
     task.attachments = list_attachments_conn(conn, id)?;
+    task.comments = list_comments_conn(conn, id)?;
     Ok(task)
 }
 
@@ -728,6 +955,7 @@ fn row_to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         created_at: row.get(6)?,
         completed_at: row.get(7)?,
         attachments: Vec::new(),
+        comments: Vec::new(),
     })
 }
 
@@ -754,12 +982,89 @@ mod tests {
         let path = dir.path().join("tasks.db");
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 5);
+        assert_eq!(db.schema_version().unwrap(), 7);
         drop(db);
 
         let reopened = Database::open(&path).unwrap();
-        assert_eq!(reopened.schema_version().unwrap(), 5);
+        assert_eq!(reopened.schema_version().unwrap(), 7);
         assert_eq!(reopened.list_projects().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn comment_crud_validation_and_cascade_delete() {
+        let (_dir, db) = test_db();
+        let task = db
+            .create_task(CreateTaskInput {
+                title: "Handover thread".into(),
+                description: "Initial context".into(),
+                project: None,
+                project_id: None,
+            })
+            .unwrap();
+
+        assert!(matches!(
+            db.add_comment(
+                task.id,
+                CreateCommentInput {
+                    author: "Agent".into(),
+                    body: "   ".into(),
+                }
+            ),
+            Err(DbError::Model(ModelError::EmptyCommentBody))
+        ));
+
+        let rev_before = db.revision().unwrap();
+        let c1 = db
+            .add_comment(
+                task.id,
+                CreateCommentInput {
+                    author: "Antigravity".into(),
+                    body: "6C5 done, CTest 45/45".into(),
+                },
+            )
+            .unwrap();
+        assert!(db.revision().unwrap() > rev_before);
+
+        let c2 = db
+            .add_comment(
+                task.id,
+                CreateCommentInput {
+                    author: "".into(),
+                    body: "Picked up 6C6".into(),
+                },
+            )
+            .unwrap();
+
+        let att = db
+            .add_comment_attachment(c2.id, "trace.log", None, b"stack trace here")
+            .unwrap();
+        assert_eq!(att.comment_id, Some(c2.id));
+        assert_eq!(att.task_id, task.id);
+
+        let fetched = db.get_task(task.id).unwrap();
+        assert_eq!(fetched.comments.len(), 2);
+        assert_eq!(fetched.attachments.len(), 0); // comment attachment stays separate from task attachments
+        assert_eq!(fetched.comments[0].author, "Antigravity");
+        assert_eq!(fetched.comments[1].body, "Picked up 6C6");
+        assert_eq!(fetched.comments[1].attachments.len(), 1);
+
+        db.delete_comment(c1.id).unwrap();
+        assert_eq!(db.list_comments(task.id).unwrap().len(), 1);
+        assert!(matches!(
+            db.delete_comment(c1.id),
+            Err(DbError::CommentNotFound(_))
+        ));
+
+        // Deleting task cascades comment and comment-attachment deletion
+        db.delete_task(task.id).unwrap();
+        assert!(matches!(
+            db.delete_comment(c2.id),
+            Err(DbError::CommentNotFound(_))
+        ));
+        assert!(matches!(
+            db.get_attachment_data(att.id),
+            Err(DbError::AttachmentNotFound(_))
+        ));
     }
 
     #[test]
@@ -1012,7 +1317,7 @@ mod tests {
         }
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 5);
+        assert_eq!(db.schema_version().unwrap(), 7);
         let tasks = db.list_tasks(None, None).unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "Legacy task");

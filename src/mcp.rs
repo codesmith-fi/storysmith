@@ -3,7 +3,10 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::db::Database;
-use crate::model::{CreateProjectInput, CreateTaskInput, ProjectRef, UpdateTaskInput, parse_task_id};
+use crate::model::{
+    CreateCommentInput, CreateProjectInput, CreateTaskInput, ProjectRef, UpdateTaskInput,
+    parse_task_id,
+};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
@@ -123,6 +126,8 @@ fn handle_tool_call(db: &Database, req_id: Value, params: &Value) -> Value {
         "update_task" => call_update_task(db, &args),
         "delete_task" => call_delete_task(db, &args),
         "delete_attachment" => call_delete_attachment(db, &args),
+        "add_comment" => call_add_comment(db, &args),
+        "delete_comment" => call_delete_comment(db, &args),
         _ => {
             return json_rpc_error(req_id, -32602, format!("Unknown tool: {name}"));
         }
@@ -250,6 +255,56 @@ fn call_delete_attachment(db: &Database, args: &Value) -> Result<String, String>
     };
     db.delete_attachment(att_id).map_err(|e| e.to_string())?;
     Ok(format!("Deleted attachment {att_id}"))
+}
+
+fn call_add_comment(db: &Database, args: &Value) -> Result<String, String> {
+    let task_id = extract_id(args)?;
+    let body = args
+        .get("body")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Missing required parameter 'body'".to_string())?;
+    let author = args
+        .get("author")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let mut comment = db
+        .add_comment(
+            task_id,
+            CreateCommentInput {
+                author,
+                body: body.to_string(),
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    let attachment_paths = extract_attachment_paths(args)?;
+    if !attachment_paths.is_empty() {
+        for path_str in attachment_paths {
+            let att = db
+                .add_comment_attachment_from_path(comment.id, std::path::Path::new(&path_str), None)
+                .map_err(|e| format!("Failed to attach '{path_str}': {e}"))?;
+            comment.attachments.push(att);
+        }
+    }
+    serde_json::to_string_pretty(&comment).map_err(|e| e.to_string())
+}
+
+fn call_delete_comment(db: &Database, args: &Value) -> Result<String, String> {
+    let comment_id = match args.get("comment_id") {
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .filter(|&id| id > 0)
+            .ok_or_else(|| format!("Invalid comment_id: {n}"))?,
+        Some(Value::String(s)) => s
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|&id| id > 0)
+            .ok_or_else(|| format!("Invalid comment_id: {s}"))?,
+        _ => return Err("Missing required parameter 'comment_id'".to_string()),
+    };
+    db.delete_comment(comment_id).map_err(|e| e.to_string())?;
+    Ok(format!("Deleted comment {comment_id}"))
 }
 
 fn extract_attachment_paths(args: &Value) -> Result<Vec<String>, String> {
@@ -438,6 +493,35 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["attachment_id"]
             }
+        },
+        {
+            "name": "add_comment",
+            "description": "Append a comment or handover reply to a task thread without overwriting the task description. Supports optional file attachments.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": ["string", "integer"], "description": "Task ID (e.g. 22 or 'TASK-22')" },
+                    "body": { "type": "string", "description": "Comment text (Markdown supported)" },
+                    "author": { "type": "string", "description": "Optional author name (e.g. 'Antigravity', 'Codex', 'Erno')" },
+                    "attachments": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional local file paths to attach to the comment"
+                    }
+                },
+                "required": ["id", "body"]
+            }
+        },
+        {
+            "name": "delete_comment",
+            "description": "Delete a comment from a task thread by its numeric comment_id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "comment_id": { "type": "integer", "description": "Comment ID to delete" }
+                },
+                "required": ["comment_id"]
+            }
         }
     ])
 }
@@ -473,7 +557,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 9);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 11);
 
         let proj = handle_message(
             &db,

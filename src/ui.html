@@ -75,6 +75,144 @@
       background: var(--danger);
     }
 
+    .header-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 0.15rem;
+    }
+
+    .header-status {
+      display: flex;
+      align-items: center;
+      gap: 0.85rem;
+    }
+
+    .instructions-link {
+      background: transparent;
+      border: none;
+      padding: 0;
+      color: var(--accent);
+      font-size: 0.78rem;
+      cursor: pointer;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
+    .instructions-link:hover {
+      color: var(--accent-hover);
+      border: none;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(8, 10, 14, 0.76);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      z-index: 100;
+    }
+
+    .modal-backdrop[hidden] {
+      display: none;
+    }
+
+    .modal-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      width: min(640px, 100%);
+      max-height: 85vh;
+      overflow-y: auto;
+      padding: 1.25rem 1.35rem;
+      display: grid;
+      gap: 0.9rem;
+    }
+
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.65rem;
+    }
+
+    .modal-header h2 {
+      margin: 0;
+      font-size: 1.1rem;
+      font-weight: 600;
+    }
+
+    .modal-close {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      font-size: 1.25rem;
+      line-height: 1;
+      padding: 0.15rem 0.45rem;
+      cursor: pointer;
+    }
+
+    .modal-close:hover {
+      color: var(--text);
+      border-color: var(--border);
+    }
+
+    .guide-grid {
+      display: grid;
+      gap: 0.85rem;
+      font-size: 0.88rem;
+      color: #d0d5e2;
+    }
+
+    .guide-section h3 {
+      margin: 0 0 0.35rem;
+      font-size: 0.82rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+    }
+
+    .guide-steps {
+      margin: 0;
+      padding-left: 1.2rem;
+      display: grid;
+      gap: 0.25rem;
+    }
+
+    .guide-example {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 0.65rem;
+    }
+
+    .guide-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.6rem 0.75rem;
+    }
+
+    .guide-box-label {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 0.35rem;
+    }
+
+    .guide-box pre {
+      margin: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.78rem;
+      color: #c5dcff;
+      white-space: pre-wrap;
+    }
+
     .card {
       background: var(--panel);
       border: 1px solid var(--border);
@@ -511,6 +649,203 @@
       gap: 0.5rem;
     }
 
+    .comments-section {
+      display: grid;
+      gap: 0.5rem;
+      padding-top: 0.5rem;
+      border-top: 1px dashed var(--border);
+    }
+
+    .comments-heading {
+      font-size: 0.74rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .comments-list {
+      display: grid;
+      gap: 0.45rem;
+    }
+
+    .comment-item {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.5rem 0.65rem;
+      display: grid;
+      gap: 0.25rem;
+    }
+
+    .comment-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+
+    .comment-author {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .comment-delete {
+      background: transparent;
+      border: none;
+      padding: 0 0.2rem;
+      color: var(--muted);
+      font-size: 0.85rem;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .comment-delete:hover {
+      color: var(--danger);
+    }
+
+    .comment-body {
+      margin: 0;
+      font-size: 0.86rem;
+      color: #d6dae6;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .comment-form {
+      display: grid;
+      gap: 0.4rem;
+    }
+
+    .comment-form textarea {
+      min-height: 46px;
+      font-size: 0.86rem;
+      padding: 0.45rem 0.6rem;
+    }
+
+    .comment-form-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .comment-author-input {
+      width: 150px !important;
+      font-size: 0.8rem !important;
+      padding: 0.3rem 0.5rem !important;
+    }
+
+    .comment-form button {
+      padding: 0.32rem 0.75rem;
+      font-size: 0.82rem;
+    }
+
+    .md-content {
+      font-size: 0.89rem;
+      line-height: 1.55;
+      color: #d0d5e2;
+      word-break: break-word;
+    }
+
+    .md-content p {
+      margin: 0 0 0.45rem;
+    }
+
+    .md-content p:last-child,
+    .md-content ul:last-child,
+    .md-content ol:last-child,
+    .md-content pre:last-child,
+    .md-content blockquote:last-child {
+      margin-bottom: 0;
+    }
+
+    .md-content h1,
+    .md-content h2,
+    .md-content h3,
+    .md-content h4 {
+      margin: 0.55rem 0 0.3rem;
+      font-weight: 600;
+      color: var(--text);
+      line-height: 1.3;
+    }
+
+    .md-content h1 { font-size: 1.08rem; }
+    .md-content h2 { font-size: 1.0rem; }
+    .md-content h3 { font-size: 0.94rem; }
+    .md-content h4 { font-size: 0.88rem; }
+
+    .md-content h1:first-child,
+    .md-content h2:first-child,
+    .md-content h3:first-child,
+    .md-content h4:first-child {
+      margin-top: 0;
+    }
+
+    .md-content ul,
+    .md-content ol {
+      margin: 0 0 0.45rem;
+      padding-left: 1.35rem;
+    }
+
+    .md-content li {
+      margin: 0.15rem 0;
+    }
+
+    .md-content code {
+      background: #10131a;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 0.08rem 0.32rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.82rem;
+      color: #c5dcff;
+    }
+
+    .md-content pre {
+      margin: 0 0 0.5rem;
+      padding: 0.6rem 0.75rem;
+      background: #0b0d12;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow-x: auto;
+    }
+
+    .md-content pre code {
+      background: transparent;
+      border: none;
+      padding: 0;
+      color: #d7e2f4;
+      font-size: 0.8rem;
+      white-space: pre;
+    }
+
+    .md-content blockquote {
+      margin: 0 0 0.45rem;
+      padding: 0.25rem 0.7rem;
+      border-left: 3px solid var(--accent);
+      color: var(--muted);
+    }
+
+    .md-content hr {
+      border: none;
+      border-top: 1px solid var(--border);
+      margin: 0.55rem 0;
+    }
+
+    .md-content a {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
+    .md-content a:hover {
+      color: var(--accent-hover);
+    }
+
     .task-buttons {
       display: flex;
       gap: 0.25rem;
@@ -535,12 +870,15 @@
   <div class="container">
     <header>
       <h1>Storysmith Tasks</h1>
-      <div style="display:flex;align-items:center;gap:0.85rem;">
-        <span class="live-indicator" title="Auto-refresh enabled">
-          <span id="live-dot" class="live-dot"></span>
-          <span id="live-label">Live</span>
-        </span>
-        <span id="task-count" class="count">0 tasks</span>
+      <div class="header-right">
+        <div class="header-status">
+          <span class="live-indicator" title="Auto-refresh enabled">
+            <span id="live-dot" class="live-dot"></span>
+            <span id="live-label">Live</span>
+          </span>
+          <span id="task-count" class="count">0 tasks</span>
+        </div>
+        <button id="instructions-btn" type="button" class="instructions-link">Instructions</button>
       </div>
     </header>
 
@@ -579,12 +917,58 @@
     <main id="task-list" class="task-list"></main>
   </div>
 
+  <div id="instructions-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="instructions-title">
+      <div class="modal-header">
+        <h2 id="instructions-title">Storysmith Instructions</h2>
+        <button id="instructions-close" type="button" class="modal-close" aria-label="Close">×</button>
+      </div>
+      <div class="guide-grid">
+        <section class="guide-section">
+          <h3>Quick workflow</h3>
+          <ol class="guide-steps">
+            <li><strong>Create a project:</strong> use the <em>+ New project</em> input in the top bar (or pass a project name via MCP).</li>
+            <li><strong>Create a task:</strong> enter a title, optional description (Markdown supported), select a project, and optionally pick one or more files via <code>📎</code>.</li>
+            <li><strong>Attach files:</strong> images appear as thumbnails; other files show an icon and size. Click any attachment to open it in a new tab.</li>
+            <li><strong>Reply in a thread:</strong> click any task row to expand it, then add a comment/handover note with optional author name and file attachments.</li>
+          </ol>
+        </section>
+
+        <section class="guide-section">
+          <h3>Markdown support (sanitized)</h3>
+          <p style="margin:0 0 0.5rem;color:var(--muted);font-size:0.82rem;">
+            Supported in task descriptions and comments: headings (<code>#</code>–<code>####</code>), <code>**bold**</code>, <code>*italic*</code>, <code>~~strike~~</code>, <code>`code`</code>, fenced code blocks, lists (<code>-</code> / <code>1.</code>), blockquotes (<code>&gt;</code>), <code>---</code>, and safe links (<code>https://</code>, <code>http://</code>, <code>mailto:</code>, <code>/</code>). Raw HTML is always rendered as plain text.
+          </p>
+          <div class="guide-example">
+            <div class="guide-box">
+              <div class="guide-box-label">Syntax</div>
+              <pre id="md-example-raw"></pre>
+            </div>
+            <div class="guide-box">
+              <div class="guide-box-label">Preview</div>
+              <div id="md-example-preview"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="guide-section">
+          <h3>Live updates &amp; MCP</h3>
+          <p style="margin:0;color:var(--muted);font-size:0.82rem;">
+            Changes from MCP agents and the Web UI sync automatically while <strong>Live</strong> is green. Agents can use <code>create_task</code>, <code>update_task</code>, and <code>add_comment</code> (all supporting optional <code>attachments</code>) to collaborate in the same task threads.
+          </p>
+        </section>
+      </div>
+    </div>
+  </div>
+
   <script>
     const state = {
       filter: 'all',
       projectId: null,
       editingId: null,
       expandedIds: new Set(),
+      commentDrafts: new Map(),
+      commentAuthor: localStorage.getItem('storysmith_author') || '',
       projects: [],
       tasks: [],
       revision: null,
@@ -607,6 +991,11 @@
       liveDot: document.getElementById('live-dot'),
       liveLabel: document.getElementById('live-label'),
       filters: Array.from(document.querySelectorAll('.filters button')),
+      instructionsBtn: document.getElementById('instructions-btn'),
+      instructionsModal: document.getElementById('instructions-modal'),
+      instructionsClose: document.getElementById('instructions-close'),
+      mdExampleRaw: document.getElementById('md-example-raw'),
+      mdExamplePreview: document.getElementById('md-example-preview'),
     };
 
     function setError(msg) {
@@ -634,10 +1023,10 @@
       return '📎';
     }
 
-    async function uploadFilesForTask(taskId, fileList) {
+    async function uploadFilesToUrl(urlBase, fileList) {
       for (const file of Array.from(fileList)) {
         const res = await fetch(
-          `/api/tasks/${taskId}/attachments?filename=${encodeURIComponent(file.name)}`,
+          `${urlBase}?filename=${encodeURIComponent(file.name)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': file.type || 'application/octet-stream' },
@@ -653,6 +1042,280 @@
           throw new Error(`Failed to upload "${file.name}": ${message}`);
         }
       }
+    }
+
+    async function uploadFilesForTask(taskId, fileList) {
+      return uploadFilesToUrl(`/api/tasks/${taskId}/attachments`, fileList);
+    }
+
+    async function uploadFilesForComment(commentId, fileList) {
+      return uploadFilesToUrl(`/api/comments/${commentId}/attachments`, fileList);
+    }
+
+    function sanitizeUrl(raw) {
+      const trimmed = (raw || '').trim();
+      if (!trimmed) return null;
+      if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'mailto:') {
+          return parsed.href;
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    // Pure DOM-node Markdown renderer: never uses innerHTML, so raw HTML and scripts always stay literal text.
+    function appendInlineMarkdown(parent, text) {
+      const pattern = /(`[^`\n]+`)|(\[[^\]\n]+\]\([^)\n]+\))|(\*\*[^*\n]+\*\*|__[^_\n]+__)|(~~[^~\n]+~~)|(\*[^*\n]+\*)/g;
+      let lastIndex = 0;
+      let match;
+
+      while ((match = pattern.exec(text)) !== null) {
+        if (match.index > lastIndex) {
+          parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+        }
+
+        const token = match[0];
+        if (match[1]) {
+          const code = document.createElement('code');
+          code.textContent = token.slice(1, -1);
+          parent.appendChild(code);
+        } else if (match[2]) {
+          const split = token.indexOf('](');
+          const label = token.slice(1, split);
+          const rawUrl = token.slice(split + 2, -1);
+          const safe = sanitizeUrl(rawUrl);
+          if (safe) {
+            const a = document.createElement('a');
+            a.href = safe;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = label;
+            parent.appendChild(a);
+          } else {
+            parent.appendChild(document.createTextNode(token));
+          }
+        } else if (match[3]) {
+          const strong = document.createElement('strong');
+          strong.textContent = token.slice(2, -2);
+          parent.appendChild(strong);
+        } else if (match[4]) {
+          const del = document.createElement('del');
+          del.textContent = token.slice(2, -2);
+          parent.appendChild(del);
+        } else if (match[5]) {
+          const em = document.createElement('em');
+          em.textContent = token.slice(1, -1);
+          parent.appendChild(em);
+        }
+
+        lastIndex = pattern.lastIndex;
+      }
+
+      if (lastIndex < text.length) {
+        parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+      }
+    }
+
+    function renderMarkdown(text, className = 'md-content') {
+      const container = document.createElement('div');
+      container.className = className;
+
+      const lines = (text || '').replace(/\r\n/g, '\n').split('\n');
+      let i = 0;
+
+      while (i < lines.length) {
+        const line = lines[i];
+
+        // Fenced code block
+        if (/^```/.test(line.trimStart())) {
+          const codeLines = [];
+          i++;
+          while (i < lines.length && !/^```/.test(lines[i].trimStart())) {
+            codeLines.push(lines[i]);
+            i++;
+          }
+          i++; // skip closing fence
+          const pre = document.createElement('pre');
+          const code = document.createElement('code');
+          code.textContent = codeLines.join('\n');
+          pre.appendChild(code);
+          container.appendChild(pre);
+          continue;
+        }
+
+        // Blank line
+        if (line.trim() === '') {
+          i++;
+          continue;
+        }
+
+        // Horizontal rule
+        if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) {
+          container.appendChild(document.createElement('hr'));
+          i++;
+          continue;
+        }
+
+        // Heading
+        const headingMatch = /^(#{1,4})\s+(.+)$/.exec(line);
+        if (headingMatch) {
+          const level = headingMatch[1].length;
+          const h = document.createElement(`h${level}`);
+          appendInlineMarkdown(h, headingMatch[2]);
+          container.appendChild(h);
+          i++;
+          continue;
+        }
+
+        // Blockquote
+        if (/^>\s?/.test(line)) {
+          const bq = document.createElement('blockquote');
+          const qLines = [];
+          while (i < lines.length && /^>\s?/.test(lines[i])) {
+            qLines.push(lines[i].replace(/^>\s?/, ''));
+            i++;
+          }
+          qLines.forEach((ql, idx) => {
+            if (idx > 0) bq.appendChild(document.createElement('br'));
+            appendInlineMarkdown(bq, ql);
+          });
+          container.appendChild(bq);
+          continue;
+        }
+
+        // Unordered list
+        if (/^\s*[-*•]\s+/.test(line)) {
+          const ul = document.createElement('ul');
+          while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+            const li = document.createElement('li');
+            appendInlineMarkdown(li, lines[i].replace(/^\s*[-*•]\s+/, ''));
+            ul.appendChild(li);
+            i++;
+          }
+          container.appendChild(ul);
+          continue;
+        }
+
+        // Ordered list
+        if (/^\s*\d+\.\s+/.test(line)) {
+          const ol = document.createElement('ol');
+          while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+            const li = document.createElement('li');
+            appendInlineMarkdown(li, lines[i].replace(/^\s*\d+\.\s+/, ''));
+            ol.appendChild(li);
+            i++;
+          }
+          container.appendChild(ol);
+          continue;
+        }
+
+        // Paragraph
+        const p = document.createElement('p');
+        const pLines = [];
+        while (
+          i < lines.length &&
+          lines[i].trim() !== '' &&
+          !/^```/.test(lines[i].trimStart()) &&
+          !/^(#{1,4})\s+/.test(lines[i]) &&
+          !/^>\s?/.test(lines[i]) &&
+          !/^\s*[-*•]\s+/.test(lines[i]) &&
+          !/^\s*\d+\.\s+/.test(lines[i]) &&
+          !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim())
+        ) {
+          pLines.push(lines[i]);
+          i++;
+        }
+        pLines.forEach((pl, idx) => {
+          if (idx > 0) p.appendChild(document.createElement('br'));
+          appendInlineMarkdown(p, pl);
+        });
+        container.appendChild(p);
+      }
+
+      return container;
+    }
+
+    function renderAttachmentGrid(attachments) {
+      const grid = document.createElement('div');
+      grid.className = 'attachments-grid';
+
+      for (const att of attachments) {
+        const item = document.createElement('div');
+        item.className = 'att-item';
+
+        const url = `/api/attachments/${att.id}`;
+        const isImage = att.mime_type && att.mime_type.startsWith('image/');
+
+        if (isImage) {
+          const link = document.createElement('a');
+          link.className = 'att-image-link';
+          link.href = url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.title = `${att.filename} (${formatBytes(att.size)})`;
+
+          const img = document.createElement('img');
+          img.className = 'att-thumb';
+          img.src = url;
+          img.alt = att.filename;
+          img.loading = 'lazy';
+
+          const cap = document.createElement('div');
+          cap.className = 'att-caption';
+          cap.textContent = `${att.filename} · ${formatBytes(att.size)}`;
+
+          link.append(img, cap);
+          item.appendChild(link);
+        } else {
+          const link = document.createElement('a');
+          link.className = 'att-file-link';
+          link.href = url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.title = `Open ${att.filename}`;
+
+          const icon = document.createElement('span');
+          icon.className = 'att-file-icon';
+          icon.textContent = fileIcon(att.mime_type || '', att.filename);
+
+          const fmeta = document.createElement('span');
+          fmeta.className = 'att-file-meta';
+
+          const fname = document.createElement('span');
+          fname.className = 'att-file-name';
+          fname.textContent = att.filename;
+
+          const fsize = document.createElement('span');
+          fsize.className = 'att-file-size';
+          fsize.textContent = formatBytes(att.size);
+
+          fmeta.append(fname, fsize);
+          link.append(icon, fmeta);
+          item.appendChild(link);
+        }
+
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.className = 'att-delete';
+        rmBtn.title = `Remove ${att.filename}`;
+        rmBtn.textContent = '×';
+        rmBtn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          try {
+            await api(`/api/attachments/${att.id}`, { method: 'DELETE' });
+            await loadTasks();
+          } catch (err) {
+            setError(err.message);
+          }
+        });
+
+        item.appendChild(rmBtn);
+        grid.appendChild(item);
+      }
+
+      return grid;
     }
 
     async function api(path, options = {}) {
@@ -826,15 +1489,15 @@
         card.appendChild(form);
       } else {
         const attachments = Array.isArray(task.attachments) ? task.attachments : [];
+        const comments = Array.isArray(task.comments) ? task.comments : [];
         const hasDesc = Boolean(task.description && task.description.trim().length > 0);
         const hasAttachments = attachments.length > 0;
-        const hasDetails = hasDesc || hasAttachments;
-        const isExpanded = hasDetails && state.expandedIds.has(task.id);
-        if (hasDetails) card.classList.add('expandable');
+        const hasComments = comments.length > 0;
+        const isExpanded = state.expandedIds.has(task.id);
+        card.classList.add('expandable');
         if (isExpanded) card.classList.add('expanded');
 
         const toggleExpand = () => {
-          if (!hasDetails) return;
           if (state.expandedIds.has(task.id)) {
             state.expandedIds.delete(task.id);
           } else {
@@ -843,9 +1506,7 @@
           renderTasks();
         };
 
-        if (hasDetails) {
-          card.addEventListener('click', toggleExpand);
-        }
+        card.addEventListener('click', toggleExpand);
 
         const header = document.createElement('div');
         header.className = 'task-header';
@@ -874,13 +1535,11 @@
         const titleRow = document.createElement('div');
         titleRow.className = 'task-title-row';
 
-        if (hasDetails) {
-          const chevron = document.createElement('span');
-          chevron.className = 'expand-chevron';
-          chevron.setAttribute('aria-hidden', 'true');
-          chevron.textContent = '▸';
-          titleRow.appendChild(chevron);
-        }
+        const chevron = document.createElement('span');
+        chevron.className = 'expand-chevron';
+        chevron.setAttribute('aria-hidden', 'true');
+        chevron.textContent = '▸';
+        titleRow.appendChild(chevron);
 
         const title = document.createElement('div');
         title.className = 'task-title';
@@ -906,6 +1565,13 @@
           meta.append(attCount);
         }
 
+        if (hasComments) {
+          const cmtCount = document.createElement('span');
+          cmtCount.className = 'att-count';
+          cmtCount.textContent = `· 💬 ${comments.length}`;
+          meta.append(cmtCount);
+        }
+
         if (task.completed && task.completed_at) {
           const doneInfo = document.createElement('span');
           doneInfo.className = 'completed-at';
@@ -921,91 +1587,11 @@
           details.addEventListener('click', (e) => e.stopPropagation());
 
           if (hasDesc) {
-            const desc = document.createElement('p');
-            desc.className = 'task-desc';
-            desc.textContent = task.description;
-            details.appendChild(desc);
+            details.appendChild(renderMarkdown(task.description, 'md-content'));
           }
 
           if (hasAttachments) {
-            const grid = document.createElement('div');
-            grid.className = 'attachments-grid';
-
-            for (const att of attachments) {
-              const item = document.createElement('div');
-              item.className = 'att-item';
-
-              const url = `/api/attachments/${att.id}`;
-              const isImage = att.mime_type && att.mime_type.startsWith('image/');
-
-              if (isImage) {
-                const link = document.createElement('a');
-                link.className = 'att-image-link';
-                link.href = url;
-                link.target = '_blank';
-                link.rel = 'noopener';
-                link.title = `${att.filename} (${formatBytes(att.size)})`;
-
-                const img = document.createElement('img');
-                img.className = 'att-thumb';
-                img.src = url;
-                img.alt = att.filename;
-                img.loading = 'lazy';
-
-                const cap = document.createElement('div');
-                cap.className = 'att-caption';
-                cap.textContent = `${att.filename} · ${formatBytes(att.size)}`;
-
-                link.append(img, cap);
-                item.appendChild(link);
-              } else {
-                const link = document.createElement('a');
-                link.className = 'att-file-link';
-                link.href = url;
-                link.target = '_blank';
-                link.rel = 'noopener';
-                link.title = `Open ${att.filename}`;
-
-                const icon = document.createElement('span');
-                icon.className = 'att-file-icon';
-                icon.textContent = fileIcon(att.mime_type || '', att.filename);
-
-                const fmeta = document.createElement('span');
-                fmeta.className = 'att-file-meta';
-
-                const fname = document.createElement('span');
-                fname.className = 'att-file-name';
-                fname.textContent = att.filename;
-
-                const fsize = document.createElement('span');
-                fsize.className = 'att-file-size';
-                fsize.textContent = formatBytes(att.size);
-
-                fmeta.append(fname, fsize);
-                link.append(icon, fmeta);
-                item.appendChild(link);
-              }
-
-              const rmBtn = document.createElement('button');
-              rmBtn.type = 'button';
-              rmBtn.className = 'att-delete';
-              rmBtn.title = `Remove ${att.filename}`;
-              rmBtn.textContent = '×';
-              rmBtn.addEventListener('click', async (e) => {
-                e.stopPropagation();
-                try {
-                  await api(`/api/attachments/${att.id}`, { method: 'DELETE' });
-                  await loadTasks();
-                } catch (err) {
-                  setError(err.message);
-                }
-              });
-
-              item.appendChild(rmBtn);
-              grid.appendChild(item);
-            }
-
-            details.appendChild(grid);
+            details.appendChild(renderAttachmentGrid(attachments));
           }
 
           const addRow = document.createElement('div');
@@ -1033,6 +1619,134 @@
           addLabel.appendChild(fileInput);
           addRow.appendChild(addLabel);
           details.appendChild(addRow);
+
+          const commentsSection = document.createElement('div');
+          commentsSection.className = 'comments-section';
+
+          if (hasComments) {
+            const heading = document.createElement('div');
+            heading.className = 'comments-heading';
+            heading.textContent = `Comments (${comments.length})`;
+            commentsSection.appendChild(heading);
+
+            const listEl = document.createElement('div');
+            listEl.className = 'comments-list';
+
+            for (const cmt of comments) {
+              const item = document.createElement('div');
+              item.className = 'comment-item';
+
+              const ch = document.createElement('div');
+              ch.className = 'comment-header';
+
+              const left = document.createElement('span');
+              if (cmt.author) {
+                const authorEl = document.createElement('span');
+                authorEl.className = 'comment-author';
+                authorEl.textContent = cmt.author;
+                left.append(authorEl, ` · ${formatDate(cmt.created_at)}`);
+              } else {
+                left.textContent = formatDate(cmt.created_at);
+              }
+
+              const delCmt = document.createElement('button');
+              delCmt.type = 'button';
+              delCmt.className = 'comment-delete';
+              delCmt.title = 'Delete comment';
+              delCmt.textContent = '×';
+              delCmt.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                try {
+                  await api(`/api/comments/${cmt.id}`, { method: 'DELETE' });
+                  await loadTasks();
+                } catch (err) {
+                  setError(err.message);
+                }
+              });
+
+              ch.append(left, delCmt);
+
+              item.append(ch, renderMarkdown(cmt.body, 'md-content'));
+
+              const cmtAttachments = Array.isArray(cmt.attachments) ? cmt.attachments : [];
+              if (cmtAttachments.length > 0) {
+                item.appendChild(renderAttachmentGrid(cmtAttachments));
+              }
+
+              listEl.appendChild(item);
+            }
+            commentsSection.appendChild(listEl);
+          }
+
+          const commentForm = document.createElement('form');
+          commentForm.className = 'comment-form';
+
+          const replyInput = document.createElement('textarea');
+          replyInput.placeholder = 'Add a comment or handover note (Markdown supported)...';
+          replyInput.required = true;
+          replyInput.value = state.commentDrafts.get(task.id) || '';
+          replyInput.addEventListener('input', () => {
+            state.commentDrafts.set(task.id, replyInput.value);
+          });
+
+          const cFooter = document.createElement('div');
+          cFooter.className = 'comment-form-footer';
+
+          const cLeft = document.createElement('div');
+          cLeft.style.cssText = 'display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;';
+
+          const authorInput = document.createElement('input');
+          authorInput.type = 'text';
+          authorInput.className = 'comment-author-input';
+          authorInput.placeholder = 'Author (optional)';
+          authorInput.value = state.commentAuthor;
+          authorInput.addEventListener('input', () => {
+            state.commentAuthor = authorInput.value;
+            localStorage.setItem('storysmith_author', authorInput.value);
+          });
+
+          const cFileLabel = document.createElement('label');
+          cFileLabel.className = 'file-input-label';
+          cFileLabel.title = 'Attach images or files to comment';
+          const cFileIcon = document.createElement('span');
+          cFileIcon.textContent = '📎';
+          const cFileInput = document.createElement('input');
+          cFileInput.type = 'file';
+          cFileInput.multiple = true;
+          cFileLabel.append(cFileIcon, cFileInput);
+
+          cLeft.append(authorInput, cFileLabel);
+
+          const replyBtn = document.createElement('button');
+          replyBtn.type = 'submit';
+          replyBtn.className = 'primary';
+          replyBtn.textContent = 'Comment';
+
+          cFooter.append(cLeft, replyBtn);
+          commentForm.append(replyInput, cFooter);
+          commentForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            try {
+              const createdComment = await api(`/api/tasks/${task.id}/comments`, {
+                method: 'POST',
+                body: JSON.stringify({
+                  author: authorInput.value,
+                  body: replyInput.value,
+                }),
+              });
+              if (cFileInput.files && cFileInput.files.length > 0) {
+                await uploadFilesForComment(createdComment.id, cFileInput.files);
+              }
+              state.commentDrafts.delete(task.id);
+              state.expandedIds.add(task.id);
+              await loadTasks();
+            } catch (err) {
+              setError(err.message);
+            }
+          });
+
+          commentsSection.appendChild(commentForm);
+          details.appendChild(commentsSection);
 
           body.appendChild(details);
         }
@@ -1165,6 +1879,12 @@
       });
     }
 
+    function isEditingOrReplying() {
+      if (state.editingId !== null) return true;
+      const active = document.activeElement;
+      return Boolean(active && active.closest && active.closest('.comment-form'));
+    }
+
     async function checkForUpdates() {
       if (document.hidden || state.polling) return;
       state.polling = true;
@@ -1173,18 +1893,19 @@
         els.liveDot.classList.remove('offline');
         els.liveLabel.textContent = 'Live';
 
+        const busy = isEditingOrReplying();
         if (state.revision === null) {
           state.revision = data.revision;
         } else if (data.revision !== state.revision) {
           state.revision = data.revision;
-          if (state.editingId === null) {
+          if (!busy) {
             state.pendingRefresh = false;
             await loadProjects();
             await loadTasks();
           } else {
             state.pendingRefresh = true;
           }
-        } else if (state.pendingRefresh && state.editingId === null) {
+        } else if (state.pendingRefresh && !busy) {
           state.pendingRefresh = false;
           await loadProjects();
           await loadTasks();
@@ -1212,6 +1933,37 @@
       });
       window.addEventListener('focus', checkForUpdates);
     })();
+
+    const mdSample = [
+      '### Handover 6C5',
+      '- **Done:** `HudLayer.cpp` split',
+      '- *Next:* check `TargetLockModel`',
+      '> CTest 45/45 passed',
+      '',
+      '```bash',
+      'cargo test',
+      '```',
+      '[Docs](https://example.com)',
+    ].join('\n');
+    els.mdExampleRaw.textContent = mdSample;
+    els.mdExamplePreview.replaceChildren(renderMarkdown(mdSample, 'md-content'));
+
+    function openInstructions() {
+      els.instructionsModal.hidden = false;
+    }
+
+    function closeInstructions() {
+      els.instructionsModal.hidden = true;
+    }
+
+    els.instructionsBtn.addEventListener('click', openInstructions);
+    els.instructionsClose.addEventListener('click', closeInstructions);
+    els.instructionsModal.addEventListener('click', (e) => {
+      if (e.target === els.instructionsModal) closeInstructions();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !els.instructionsModal.hidden) closeInstructions();
+    });
   </script>
 </body>
 </html>

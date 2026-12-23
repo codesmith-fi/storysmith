@@ -7,6 +7,8 @@ pub enum ModelError {
     EmptyTitle,
     #[error("project name cannot be empty")]
     EmptyProjectName,
+    #[error("comment body cannot be empty")]
+    EmptyCommentBody,
     #[error("invalid task id '{0}': expected an integer or 'TASK-<n>'")]
     InvalidTaskId(String),
 }
@@ -57,10 +59,40 @@ impl ProjectRef {
 pub struct Attachment {
     pub id: i64,
     pub task_id: i64,
+    #[serde(default)]
+    pub comment_id: Option<i64>,
     pub filename: String,
     pub mime_type: String,
     pub size: i64,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Comment {
+    pub id: i64,
+    pub task_id: i64,
+    pub author: String,
+    pub body: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateCommentInput {
+    #[serde(default)]
+    pub author: String,
+    pub body: String,
+}
+
+impl CreateCommentInput {
+    pub fn validate(&self) -> Result<(String, String), ModelError> {
+        let body = self.body.trim();
+        if body.is_empty() {
+            return Err(ModelError::EmptyCommentBody);
+        }
+        Ok((self.author.trim().to_string(), body.to_string()))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -76,6 +108,8 @@ pub struct Task {
     pub completed_at: Option<String>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub comments: Vec<Comment>,
 }
 
 impl Task {

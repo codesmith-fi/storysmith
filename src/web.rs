@@ -10,7 +10,10 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::db::{Database, DbError};
-use crate::model::{CreateProjectInput, CreateTaskInput, ProjectRef, UpdateTaskInput, parse_task_id};
+use crate::model::{
+    CreateCommentInput, CreateProjectInput, CreateTaskInput, ProjectRef, UpdateTaskInput,
+    parse_task_id,
+};
 
 const INDEX_HTML: &str = include_str!("ui.html");
 const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
@@ -47,6 +50,15 @@ pub async fn serve(db: Database, port: u16) -> Result<(), Box<dyn std::error::Er
         .route(
             "/api/attachments/{id}",
             get(download_attachment).delete(delete_attachment),
+        )
+        .route(
+            "/api/tasks/{id}/comments",
+            get(list_comments).post(create_comment),
+        )
+        .route("/api/comments/{id}", delete(delete_comment))
+        .route(
+            "/api/comments/{id}/attachments",
+            post(upload_comment_attachment).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
         )
         .with_state(db);
 
@@ -180,6 +192,50 @@ async fn delete_attachment(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn list_comments(
+    State(db): State<Database>,
+    Path(raw_id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let task_id = parse_task_id(&raw_id).map_err(DbError::from)?;
+    let comments = db.list_comments(task_id)?;
+    Ok(Json(json!(comments)))
+}
+
+async fn create_comment(
+    State(db): State<Database>,
+    Path(raw_id): Path<String>,
+    Json(input): Json<CreateCommentInput>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+    let task_id = parse_task_id(&raw_id).map_err(DbError::from)?;
+    let comment = db.add_comment(task_id, input)?;
+    Ok((StatusCode::CREATED, Json(json!(comment))))
+}
+
+async fn delete_comment(
+    State(db): State<Database>,
+    Path(comment_id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    db.delete_comment(comment_id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn upload_comment_attachment(
+    State(db): State<Database>,
+    Path(comment_id): Path<i64>,
+    Query(query): Query<UploadAttachmentQuery>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+    let filename = query.filename.as_deref().unwrap_or("attachment");
+    let mime_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.split(';').next().unwrap_or(s).trim());
+
+    let attachment = db.add_comment_attachment(comment_id, filename, mime_type, &body)?;
+    Ok((StatusCode::CREATED, Json(json!(attachment))))
+}
+
 struct ApiError(DbError);
 
 impl From<DbError> for ApiError {
@@ -193,6 +249,7 @@ impl IntoResponse for ApiError {
         let status = match &self.0 {
             DbError::NotFound(_)
             | DbError::AttachmentNotFound(_)
+            | DbError::CommentNotFound(_)
             | DbError::ProjectNotFound(_) => StatusCode::NOT_FOUND,
             DbError::ProjectAlreadyExists(_) | DbError::ProjectHasTasks(_) => StatusCode::CONFLICT,
             DbError::Model(_) => StatusCode::BAD_REQUEST,
