@@ -2,6 +2,13 @@
 
 A single self-contained **Rust** binary backed by **SQLite** (`rusqlite` with `bundled` + `WAL` mode) that provides both an **MCP stdio server** and a **built-in Web UI** — designed as a lightweight, local task tracker and shared handover context between humans and coding agents.
 
+Tell to agent: "Add new project Void Drifter and then add new task: Highscore view with description XYZ"
+
+![Storysmith Web UI - Tasks](assets/screenshot_tasks.png)
+![Storysmith Web UI - Task details](assets/screenshot1.png)
+![Storysmith Web UI - Task attachments](assets/screenshot3.png)
+![Storysmith Web UI - Task comments](assets/screenshot2.png)
+
 ## Features
 
 - **Multi-project support** with case-insensitive unique project names and `RESTRICT` deletion while tasks exist.
