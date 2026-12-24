@@ -2,10 +2,10 @@ use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::db::Database;
+use crate::db::{Database, DbError};
 use crate::model::{
-    CreateCommentInput, CreateProjectInput, CreateTaskInput, ProjectRef, UpdateTaskInput,
-    parse_task_id,
+    CreateCommentInput, CreateProjectInput, CreateTaskInput, ProjectRef, ReopenTaskInput,
+    UpdateTaskInput, parse_task_id,
 };
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
@@ -124,6 +124,7 @@ fn handle_tool_call(db: &Database, req_id: Value, params: &Value) -> Value {
         "list_tasks" => call_list_tasks(db, &args),
         "get_task" => call_get_task(db, &args),
         "update_task" => call_update_task(db, &args),
+        "reopen_task" => call_reopen_task(db, &args),
         "delete_task" => call_delete_task(db, &args),
         "delete_attachment" => call_delete_attachment(db, &args),
         "add_comment" => call_add_comment(db, &args),
@@ -221,7 +222,12 @@ fn call_update_task(db: &Database, args: &Value) -> Result<String, String> {
         project: extract_project_ref(args),
         project_id: args.get("project_id").and_then(Value::as_i64),
     };
-    let mut task = db.update_task(id, input).map_err(|e| e.to_string())?;
+    let mut task = db.update_task(id, input).map_err(|e| match e {
+        DbError::ReopenRequiresComment(id) => format!(
+            "TASK-{id} is completed: use the reopen_task tool with a comment stating the reason"
+        ),
+        other => other.to_string(),
+    })?;
     let attachment_paths = extract_attachment_paths(args)?;
     if !attachment_paths.is_empty() {
         for path_str in attachment_paths {
@@ -230,6 +236,14 @@ fn call_update_task(db: &Database, args: &Value) -> Result<String, String> {
         }
         task = db.get_task(task.id).map_err(|e| e.to_string())?;
     }
+    serde_json::to_string_pretty(&task).map_err(|e| e.to_string())
+}
+
+fn call_reopen_task(db: &Database, args: &Value) -> Result<String, String> {
+    let id = extract_id(args)?;
+    let input: ReopenTaskInput =
+        serde_json::from_value(args.clone()).map_err(|e| format!("Invalid arguments: {e}"))?;
+    let task = db.reopen_task(id, input).map_err(|e| e.to_string())?;
     serde_json::to_string_pretty(&task).map_err(|e| e.to_string())
 }
 
@@ -454,14 +468,14 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "update_task",
-            "description": "Update a task's title, description, completed flag, move it to another project, or attach additional files.",
+            "description": "Update a task's title, description, mark it completed, move it to another project, or attach additional files. Completed tasks cannot be reopened with this tool; use reopen_task.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": { "type": ["string", "integer"], "description": "Task ID (e.g. 1 or 'TASK-1')" },
                     "title": { "type": "string", "description": "New task title" },
                     "description": { "type": "string", "description": "New task description" },
-                    "completed": { "type": "boolean", "description": "Completion status" },
+                    "completed": { "type": "boolean", "description": "Set true to mark the task completed. To reopen a completed task, use reopen_task instead." },
                     "project": { "type": ["string", "integer"], "description": "Move task to project (name or ID)" },
                     "attachments": {
                         "type": "array",
@@ -470,6 +484,19 @@ fn tool_definitions() -> Value {
                     }
                 },
                 "required": ["id"]
+            }
+        },
+        {
+            "name": "reopen_task",
+            "description": "Reopen a completed task. Requires a comment stating why it is reopened; the comment is added to the task thread. Fails if the comment is empty or the task is not completed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": ["string", "integer"], "description": "Task ID (e.g. 22 or 'TASK-22')" },
+                    "comment": { "type": "string", "description": "Reason for reopening (Markdown supported)" },
+                    "author": { "type": "string", "description": "Optional author name (e.g. 'Antigravity', 'Codex', 'Erno')" }
+                },
+                "required": ["id", "comment"]
             }
         },
         {
@@ -557,7 +584,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 11);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 12);
 
         let proj = handle_message(
             &db,
@@ -658,6 +685,37 @@ mod tests {
         )
         .unwrap();
         assert_eq!(del_proj["result"]["isError"], false);
+
+        let call = |name: &str, arguments: Value| {
+            let resp = handle_message(
+                &db,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 9,
+                    "method": "tools/call",
+                    "params": { "name": name, "arguments": arguments }
+                }),
+            )
+            .unwrap();
+            let text = resp["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            (resp["result"]["isError"].as_bool().unwrap(), text)
+        };
+        let (is_err, text) = call("update_task", json!({ "id": "TASK-1", "completed": false }));
+        assert!(is_err && text.contains("reopen_task"));
+        let (is_err, text) = call("reopen_task", json!({ "id": "TASK-1" }));
+        assert!(is_err && text.contains("comment"));
+        let (is_err, text) = call(
+            "reopen_task",
+            json!({ "id": "TASK-1", "comment": "Regression found", "author": "Codex" }),
+        );
+        assert!(!is_err);
+        let task: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(task["completed"], false);
+        assert_eq!(task["comments"][0]["body"], "Regression found");
+        assert_eq!(task["comments"][0]["author"], "Codex");
 
         let deleted = handle_message(
             &db,

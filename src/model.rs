@@ -9,6 +9,8 @@ pub enum ModelError {
     EmptyProjectName,
     #[error("comment body cannot be empty")]
     EmptyCommentBody,
+    #[error("a comment explaining why the task is reopened is required")]
+    MissingReopenComment,
     #[error("invalid task id '{0}': expected an integer or 'TASK-<n>'")]
     InvalidTaskId(String),
 }
@@ -92,6 +94,25 @@ impl CreateCommentInput {
             return Err(ModelError::EmptyCommentBody);
         }
         Ok((self.author.trim().to_string(), body.to_string()))
+    }
+}
+
+/// Reopening a completed task always requires a comment stating the reason.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReopenTaskInput {
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub comment: String,
+}
+
+impl ReopenTaskInput {
+    pub fn validate(&self) -> Result<(String, String), ModelError> {
+        let comment = self.comment.trim();
+        if comment.is_empty() {
+            return Err(ModelError::MissingReopenComment);
+        }
+        Ok((self.author.trim().to_string(), comment.to_string()))
     }
 }
 

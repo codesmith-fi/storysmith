@@ -185,6 +185,10 @@
       overflow-wrap: anywhere;
     }
 
+    .confirm-dialog textarea {
+      min-height: 120px;
+    }
+
     .confirm-dialog button:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
@@ -984,6 +988,19 @@
     </form>
   </dialog>
 
+  <dialog id="reopen-dialog" class="confirm-dialog" aria-labelledby="reopen-message">
+    <form id="reopen-form">
+      <p id="reopen-message"></p>
+      <textarea id="reopen-comment" required autofocus aria-label="Reason for reopening" placeholder="Why is this task reopened? (required, Markdown supported)"></textarea>
+      <input id="reopen-author" type="text" class="comment-author-input" placeholder="Author (optional)" aria-label="Author" />
+      <div id="reopen-error" class="error" role="alert"></div>
+      <div class="actions-row">
+        <button type="submit" class="primary">Re-open</button>
+        <button id="reopen-cancel" type="button">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="instructions-modal" class="modal-backdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="instructions-title">
       <div class="modal-header">
@@ -998,6 +1015,8 @@
             <li><strong>Create a task:</strong> click <em>New Task</em>, enter a title, optional description (Markdown supported), select a project, and optionally pick one or more files via <code>📎</code>.</li>
             <li><strong>Attach files:</strong> images appear as thumbnails; other files show an icon and size. Click any attachment to open it in a new tab.</li>
             <li><strong>Reply in a thread:</strong> click any task row to expand it, then add a comment/handover note with optional author name and file attachments.</li>
+            <li><strong>Complete a task:</strong> click <em>Complete</em> (or tick its checkbox).</li>
+            <li><strong>Re-open a completed task:</strong> click <em>Re-open</em> (or clear its checkbox) and write a comment stating the reason. The task is not reopened without one.</li>
           </ol>
         </section>
 
@@ -1021,7 +1040,7 @@
         <section class="guide-section">
           <h3>Live updates &amp; MCP</h3>
           <p style="margin:0;color:var(--muted);font-size:0.82rem;">
-            Changes from MCP agents and the Web UI sync automatically while <strong>Live</strong> is green. Agents can use <code>create_task</code>, <code>update_task</code>, and <code>add_comment</code> (all supporting optional <code>attachments</code>) to collaborate in the same task threads.
+            Changes from MCP agents and the Web UI sync automatically while <strong>Live</strong> is green. Agents can use <code>create_task</code>, <code>update_task</code>, and <code>add_comment</code> (all supporting optional <code>attachments</code>) to collaborate in the same task threads, and <code>reopen_task</code> with a required <code>comment</code> to reopen a completed task.
           </p>
         </section>
       </div>
@@ -1063,6 +1082,13 @@
       filters: Array.from(document.querySelectorAll('.filters button')),
       confirmDialog: document.getElementById('confirm-dialog'),
       confirmMessage: document.getElementById('confirm-message'),
+      reopenDialog: document.getElementById('reopen-dialog'),
+      reopenForm: document.getElementById('reopen-form'),
+      reopenMessage: document.getElementById('reopen-message'),
+      reopenComment: document.getElementById('reopen-comment'),
+      reopenAuthor: document.getElementById('reopen-author'),
+      reopenError: document.getElementById('reopen-error'),
+      reopenCancel: document.getElementById('reopen-cancel'),
       instructionsBtn: document.getElementById('instructions-btn'),
       instructionsModal: document.getElementById('instructions-modal'),
       instructionsClose: document.getElementById('instructions-close'),
@@ -1084,6 +1110,57 @@
     els.confirmDialog.addEventListener('click', (e) => {
       if (e.target === els.confirmDialog) els.confirmDialog.close();
     });
+
+    let reopenTaskId = null;
+
+    function openReopenDialog(task) {
+      reopenTaskId = task.id;
+      els.reopenMessage.textContent = `Re-open task ${task.key} "${task.title}"`;
+      els.reopenComment.value = '';
+      els.reopenComment.setCustomValidity('');
+      els.reopenAuthor.value = state.commentAuthor;
+      els.reopenError.textContent = '';
+      els.reopenDialog.showModal();
+    }
+
+    els.reopenCancel.addEventListener('click', () => els.reopenDialog.close());
+    els.reopenComment.addEventListener('input', () => els.reopenComment.setCustomValidity(''));
+    els.reopenForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      // `required` accepts whitespace, so reject blank reasons here.
+      if (!els.reopenComment.value.trim()) {
+        els.reopenComment.setCustomValidity('Write a reason for reopening the task.');
+        els.reopenComment.reportValidity();
+        return;
+      }
+      const id = reopenTaskId;
+      try {
+        await api(`/api/tasks/${id}/reopen`, {
+          method: 'POST',
+          body: JSON.stringify({ author: els.reopenAuthor.value, comment: els.reopenComment.value }),
+        });
+      } catch (err) {
+        els.reopenError.textContent = err.message;
+        return;
+      }
+      state.commentAuthor = els.reopenAuthor.value;
+      localStorage.setItem('storysmith_author', state.commentAuthor);
+      els.reopenDialog.close();
+      state.expandedIds.add(id);
+      await loadTasks();
+    });
+
+    async function completeTask(task) {
+      try {
+        await api(`/api/tasks/${task.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ completed: true }),
+        });
+        await loadTasks();
+      } catch (err) {
+        setError(err.message);
+      }
+    }
 
     function setError(msg) {
       els.error.textContent = msg || '';
@@ -1601,19 +1678,17 @@
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.checked = task.completed;
-        checkbox.title = task.completed ? 'Mark as open' : 'Mark as completed';
+        checkbox.title = task.completed ? 'Re-open task' : 'Mark as completed';
         checkbox.addEventListener('click', (e) => e.stopPropagation());
         checkbox.addEventListener('change', async (e) => {
           e.stopPropagation();
-          try {
-            await api(`/api/tasks/${task.id}`, {
-              method: 'PUT',
-              body: JSON.stringify({ completed: checkbox.checked }),
-            });
-            await loadTasks();
-          } catch (err) {
-            setError(err.message);
+          if (task.completed) {
+            // Stays checked until the task is reopened with a comment.
+            checkbox.checked = true;
+            openReopenDialog(task);
+            return;
           }
+          await completeTask(task);
         });
 
         const body = document.createElement('div');
@@ -1866,6 +1941,25 @@
           }
         });
 
+        if (task.completed) {
+          const reopenBtn = document.createElement('button');
+          reopenBtn.type = 'button';
+          reopenBtn.textContent = 'Re-open';
+          reopenBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openReopenDialog(task);
+          });
+          buttons.append(reopenBtn);
+        } else {
+          const completeBtn = document.createElement('button');
+          completeBtn.type = 'button';
+          completeBtn.textContent = 'Complete';
+          completeBtn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            await completeTask(task);
+          });
+          buttons.append(completeBtn);
+        }
         buttons.append(editBtn, delBtn);
         header.append(checkbox, body, buttons);
         card.appendChild(header);

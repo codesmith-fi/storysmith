@@ -3,12 +3,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{SecondsFormat, Utc};
-use rusqlite::{Connection, OptionalExtension, Row, params, types::Value as SqlValue};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params, types::Value as SqlValue};
 use thiserror::Error;
 
 use crate::model::{
     Attachment, Comment, CreateCommentInput, CreateProjectInput, CreateTaskInput, ModelError,
-    Project, ProjectRef, Task, UpdateTaskInput, guess_mime_type,
+    Project, ProjectRef, ReopenTaskInput, Task, UpdateTaskInput, guess_mime_type,
 };
 
 pub const DEFAULT_PROJECT_NAME: &str = "General";
@@ -23,6 +23,10 @@ pub enum DbError {
     Model(#[from] ModelError),
     #[error("task not found: TASK-{0}")]
     NotFound(i64),
+    #[error("task is not completed: TASK-{0}")]
+    TaskNotCompleted(i64),
+    #[error("TASK-{0} is completed: reopen it with the reopen action and a comment stating the reason")]
+    ReopenRequiresComment(i64),
     #[error("attachment not found: {0}")]
     AttachmentNotFound(i64),
     #[error("comment not found: {0}")]
@@ -488,6 +492,9 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
 
         let existing = get_task_conn(&conn, id)?;
+        if existing.completed && completed == Some(false) {
+            return Err(DbError::ReopenRequiresComment(id));
+        }
         let new_title = title.unwrap_or(existing.title);
         let new_description = description.unwrap_or(existing.description);
         let new_completed = completed.unwrap_or(existing.completed);
@@ -501,7 +508,6 @@ impl Database {
 
         let new_completed_at = match (existing.completed, new_completed) {
             (false, true) => Some(now_iso()),
-            (true, false) => None,
             _ => existing.completed_at,
         };
 
@@ -534,6 +540,29 @@ impl Database {
             attachments,
             comments,
         })
+    }
+
+    /// Reopens a completed task and records the mandatory reason as a comment, atomically.
+    pub fn reopen_task(&self, id: i64, input: ReopenTaskInput) -> Result<Task, DbError> {
+        let (author, comment) = input.validate()?;
+        let mut conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        if !get_task_conn(&tx, id)?.completed {
+            return Err(DbError::TaskNotCompleted(id));
+        }
+        tx.execute(
+            "UPDATE tasks SET completed = 0, completed_at = NULL WHERE id = ?1",
+            params![id],
+        )?;
+        tx.execute(
+            "INSERT INTO comments (task_id, author, body, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![id, author, comment, now_iso()],
+        )?;
+        let task = get_task_conn(&tx, id)?;
+        tx.commit()?;
+        Ok(task)
     }
 
     pub fn delete_task(&self, id: i64) -> Result<(), DbError> {
@@ -1152,16 +1181,80 @@ mod tests {
 
         // Reopening clears completed_at
         let reopened = db
-            .update_task(
+            .reopen_task(
                 task.id,
-                UpdateTaskInput {
-                    completed: Some(false),
-                    ..Default::default()
+                ReopenTaskInput {
+                    author: String::new(),
+                    comment: "Not done yet".into(),
                 },
             )
             .unwrap();
         assert!(!reopened.completed);
         assert!(reopened.completed_at.is_none());
+    }
+
+    #[test]
+    fn reopening_requires_a_comment() {
+        let (_dir, db) = test_db();
+        let reopen = |id: i64, comment: &str| {
+            db.reopen_task(
+                id,
+                ReopenTaskInput {
+                    author: " Erno ".into(),
+                    comment: comment.into(),
+                },
+            )
+        };
+        let set_completed = |id: i64, completed: bool| {
+            db.update_task(
+                id,
+                UpdateTaskInput {
+                    title: Some("Changed".into()),
+                    completed: Some(completed),
+                    ..Default::default()
+                },
+            )
+        };
+        let id = db
+            .create_task(CreateTaskInput {
+                title: "Reopen me".into(),
+                description: String::new(),
+                project: None,
+                project_id: None,
+            })
+            .unwrap()
+            .id;
+
+        // An open task cannot be reopened, and no comment is left behind
+        assert!(matches!(
+            reopen(id, "why"),
+            Err(DbError::TaskNotCompleted(_))
+        ));
+        assert!(matches!(reopen(999, "why"), Err(DbError::NotFound(999))));
+        assert!(db.list_comments(id).unwrap().is_empty());
+
+        // completed: false on an already open task stays a harmless no-op
+        assert!(!set_completed(id, false).unwrap().completed);
+        let done = set_completed(id, true).unwrap();
+
+        // Neither an empty comment nor a plain update reopens the task
+        assert!(matches!(
+            reopen(id, "  \n "),
+            Err(DbError::Model(ModelError::MissingReopenComment))
+        ));
+        assert!(matches!(
+            set_completed(id, false),
+            Err(DbError::ReopenRequiresComment(_))
+        ));
+        assert_eq!(db.get_task(id).unwrap(), done);
+
+        let reopened = reopen(id, " Bug came back ").unwrap();
+        assert!(!reopened.completed);
+        assert!(reopened.completed_at.is_none());
+        assert_eq!(reopened.comments.len(), 1);
+        assert_eq!(reopened.comments[0].author, "Erno");
+        assert_eq!(reopened.comments[0].body, "Bug came back");
+        assert_eq!(db.get_task(id).unwrap(), reopened);
     }
 
     #[test]

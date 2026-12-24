@@ -11,8 +11,8 @@ use serde_json::json;
 
 use crate::db::{Database, DbError};
 use crate::model::{
-    CreateCommentInput, CreateProjectInput, CreateTaskInput, ProjectRef, UpdateTaskInput,
-    parse_task_id,
+    CreateCommentInput, CreateProjectInput, CreateTaskInput, ProjectRef, ReopenTaskInput,
+    UpdateTaskInput, parse_task_id,
 };
 
 const INDEX_HTML: &str = include_str!("ui.html");
@@ -43,6 +43,7 @@ pub async fn serve(db: Database, port: u16) -> Result<(), Box<dyn std::error::Er
                 .patch(update_task)
                 .delete(delete_task),
         )
+        .route("/api/tasks/{id}/reopen", post(reopen_task))
         .route(
             "/api/tasks/{id}/attachments",
             post(upload_attachment).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
@@ -137,6 +138,16 @@ async fn update_task(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let id = parse_task_id(&raw_id).map_err(DbError::from)?;
     let task = db.update_task(id, input)?;
+    Ok(Json(json!(task)))
+}
+
+async fn reopen_task(
+    State(db): State<Database>,
+    Path(raw_id): Path<String>,
+    Json(input): Json<ReopenTaskInput>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let id = parse_task_id(&raw_id).map_err(DbError::from)?;
+    let task = db.reopen_task(id, input)?;
     Ok(Json(json!(task)))
 }
 
@@ -251,7 +262,10 @@ impl IntoResponse for ApiError {
             | DbError::AttachmentNotFound(_)
             | DbError::CommentNotFound(_)
             | DbError::ProjectNotFound(_) => StatusCode::NOT_FOUND,
-            DbError::ProjectAlreadyExists(_) | DbError::ProjectHasTasks(_) => StatusCode::CONFLICT,
+            DbError::ProjectAlreadyExists(_)
+            | DbError::ProjectHasTasks(_)
+            | DbError::TaskNotCompleted(_)
+            | DbError::ReopenRequiresComment(_) => StatusCode::CONFLICT,
             DbError::Model(_) => StatusCode::BAD_REQUEST,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
