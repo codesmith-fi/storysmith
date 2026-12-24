@@ -161,6 +161,39 @@
       border-color: var(--border);
     }
 
+    .confirm-dialog {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      width: min(440px, calc(100% - 2rem));
+      padding: 0;
+    }
+
+    .confirm-dialog::backdrop {
+      background: rgba(8, 10, 14, 0.76);
+    }
+
+    .confirm-dialog form {
+      display: grid;
+      gap: 1.1rem;
+      padding: 1.25rem 1.35rem;
+    }
+
+    .confirm-dialog p {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .confirm-dialog button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .confirm-dialog button.danger {
+      border-color: var(--danger);
+    }
+
     .guide-grid {
       display: grid;
       gap: 0.85rem;
@@ -941,6 +974,16 @@
     <main id="task-list" class="task-list"></main>
   </div>
 
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-message">
+    <form method="dialog">
+      <p id="confirm-message"></p>
+      <div class="actions-row">
+        <button type="submit" value="yes" class="danger">YES</button>
+        <button type="submit" value="no" autofocus>NO</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="instructions-modal" class="modal-backdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="instructions-title">
       <div class="modal-header">
@@ -1018,12 +1061,29 @@
       liveDot: document.getElementById('live-dot'),
       liveLabel: document.getElementById('live-label'),
       filters: Array.from(document.querySelectorAll('.filters button')),
+      confirmDialog: document.getElementById('confirm-dialog'),
+      confirmMessage: document.getElementById('confirm-message'),
       instructionsBtn: document.getElementById('instructions-btn'),
       instructionsModal: document.getElementById('instructions-modal'),
       instructionsClose: document.getElementById('instructions-close'),
       mdExampleRaw: document.getElementById('md-example-raw'),
       mdExamplePreview: document.getElementById('md-example-preview'),
     };
+
+    // Resolves true only for YES; NO, Escape and a backdrop click all resolve false.
+    function confirmAction(message) {
+      const dialog = els.confirmDialog;
+      els.confirmMessage.textContent = message;
+      dialog.returnValue = '';
+      dialog.showModal();
+      return new Promise((resolve) => {
+        dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once: true });
+      });
+    }
+
+    els.confirmDialog.addEventListener('click', (e) => {
+      if (e.target === els.confirmDialog) els.confirmDialog.close();
+    });
 
     function setError(msg) {
       els.error.textContent = msg || '';
@@ -1796,6 +1856,7 @@
         delBtn.textContent = 'Delete';
         delBtn.addEventListener('click', async (e) => {
           e.stopPropagation();
+          if (!(await confirmAction(`Delete task ${task.key} "${task.title}", are you sure?`))) return;
           try {
             await api(`/api/tasks/${task.id}`, { method: 'DELETE' });
             state.expandedIds.delete(task.id);
