@@ -316,6 +316,11 @@
       min-height: 54px;
     }
 
+    .create-form textarea,
+    .edit-form textarea {
+      min-height: 320px;
+    }
+
     .form-footer {
       display: flex;
       align-items: center;
@@ -369,10 +374,18 @@
       gap: 0.5rem;
     }
 
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+    }
+
     .filters {
       display: flex;
       gap: 0.4rem;
-      margin-bottom: 1rem;
     }
 
     .filters button.active {
@@ -388,6 +401,10 @@
       margin: 0.35rem 0 0;
       min-height: 1.2em;
     }
+
+    #error { margin: 0 0 1rem; }
+
+    #error:empty { display: none; }
 
     .task-list {
       display: grid;
@@ -720,7 +737,7 @@
     }
 
     .comment-form textarea {
-      min-height: 46px;
+      min-height: 160px;
       font-size: 0.86rem;
       padding: 0.45rem 0.6rem;
     }
@@ -890,7 +907,16 @@
       </form>
     </section>
 
-    <section class="card">
+    <div class="toolbar">
+      <nav class="filters" aria-label="Filter tasks">
+        <button type="button" data-filter="all" class="active">All</button>
+        <button type="button" data-filter="open">Open</button>
+        <button type="button" data-filter="completed">Completed</button>
+      </nav>
+      <button id="new-task-btn" type="button" class="primary" aria-expanded="false" aria-controls="create-panel">New Task</button>
+    </div>
+
+    <section id="create-panel" class="card" aria-label="New task" hidden>
       <form id="create-form" class="create-form">
         <input id="new-title" type="text" placeholder="Task title..." required />
         <textarea id="new-description" placeholder="Description (optional)"></textarea>
@@ -902,17 +928,15 @@
               <input id="new-files" type="file" multiple />
             </label>
           </div>
-          <button type="submit" class="primary">Add task</button>
+          <div class="actions-row">
+            <button id="create-cancel" type="button">Cancel</button>
+            <button type="submit" class="primary">Add task</button>
+          </div>
         </div>
       </form>
-      <div id="error" class="error"></div>
     </section>
 
-    <nav class="filters" aria-label="Filter tasks">
-      <button type="button" data-filter="all" class="active">All</button>
-      <button type="button" data-filter="open">Open</button>
-      <button type="button" data-filter="completed">Completed</button>
-    </nav>
+    <div id="error" class="error" role="alert"></div>
 
     <main id="task-list" class="task-list"></main>
   </div>
@@ -928,7 +952,7 @@
           <h3>Quick workflow</h3>
           <ol class="guide-steps">
             <li><strong>Create a project:</strong> use the <em>+ New project</em> input in the top bar (or pass a project name via MCP).</li>
-            <li><strong>Create a task:</strong> enter a title, optional description (Markdown supported), select a project, and optionally pick one or more files via <code>📎</code>.</li>
+            <li><strong>Create a task:</strong> click <em>New Task</em>, enter a title, optional description (Markdown supported), select a project, and optionally pick one or more files via <code>📎</code>.</li>
             <li><strong>Attach files:</strong> images appear as thumbnails; other files show an icon and size. Click any attachment to open it in a new tab.</li>
             <li><strong>Reply in a thread:</strong> click any task row to expand it, then add a comment/handover note with optional author name and file attachments.</li>
           </ol>
@@ -980,6 +1004,9 @@
       projectPills: document.getElementById('project-pills'),
       newProjectForm: document.getElementById('new-project-form'),
       newProjectName: document.getElementById('new-project-name'),
+      newTaskBtn: document.getElementById('new-task-btn'),
+      createPanel: document.getElementById('create-panel'),
+      createCancel: document.getElementById('create-cancel'),
       form: document.getElementById('create-form'),
       title: document.getElementById('new-title'),
       desc: document.getElementById('new-description'),
@@ -1841,6 +1868,18 @@
       }
     });
 
+    function setCreateFormOpen(open) {
+      els.createPanel.hidden = !open;
+      els.newTaskBtn.setAttribute('aria-expanded', String(open));
+      if (open) els.title.focus();
+    }
+
+    els.newTaskBtn.addEventListener('click', () => setCreateFormOpen(els.createPanel.hidden));
+    els.createCancel.addEventListener('click', () => {
+      setCreateFormOpen(false);
+      els.newTaskBtn.focus();
+    });
+
     els.form.addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
@@ -1862,6 +1901,8 @@
         els.title.value = '';
         els.desc.value = '';
         els.newFiles.value = '';
+        setError('');
+        setCreateFormOpen(false);
         await loadTasks();
       } catch (err) {
         setError(err.message);
