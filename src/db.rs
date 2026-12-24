@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -282,6 +283,23 @@ impl Database {
             tx.commit()?;
         }
 
+        if current_version < 8 {
+            let tx = conn.transaction()?;
+            let has_position: bool = tx
+                .prepare("PRAGMA table_info(tasks);")?
+                .query_map([], |row| row.get::<_, String>(1))?
+                .filter_map(Result::ok)
+                .any(|col| col == "position");
+
+            // NULL means "not prioritized yet"; such tasks sort first, newest on top.
+            if !has_position {
+                tx.execute_batch("ALTER TABLE tasks ADD COLUMN position INTEGER;")?;
+            }
+
+            tx.execute_batch("PRAGMA user_version = 8;")?;
+            tx.commit()?;
+        }
+
         Ok(())
     }
 
@@ -464,6 +482,7 @@ impl Database {
              {where_clause}
              ORDER BY
                t.completed ASC,
+               CASE WHEN t.completed = 0 THEN t.position END ASC,
                CASE WHEN t.completed = 0 THEN t.created_at END DESC,
                CASE WHEN t.completed = 1 THEN COALESCE(t.completed_at, t.created_at) END DESC,
                t.id DESC"
@@ -552,7 +571,7 @@ impl Database {
             return Err(DbError::TaskNotCompleted(id));
         }
         tx.execute(
-            "UPDATE tasks SET completed = 0, completed_at = NULL WHERE id = ?1",
+            "UPDATE tasks SET completed = 0, completed_at = NULL, position = NULL WHERE id = ?1",
             params![id],
         )?;
         tx.execute(
@@ -563,6 +582,46 @@ impl Database {
         let task = get_task_conn(&tx, id)?;
         tx.commit()?;
         Ok(task)
+    }
+
+    /// Rearranges open tasks into the order of `ids`. The listed tasks only trade places
+    /// among themselves, so reordering a filtered view leaves all other tasks where they are.
+    /// Ids that are unknown or already completed are ignored.
+    pub fn reorder_tasks(&self, ids: &[i64]) -> Result<(), DbError> {
+        let mut conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let current: Vec<i64> = tx
+            .prepare(
+                "SELECT id FROM tasks WHERE completed = 0
+                 ORDER BY position ASC, created_at DESC, id DESC",
+            )?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+
+        let open: HashSet<i64> = current.iter().copied().collect();
+        let mut listed = HashSet::new();
+        let wanted: Vec<i64> = ids
+            .iter()
+            .copied()
+            .filter(|id| open.contains(id) && listed.insert(*id))
+            .collect();
+
+        let mut next = wanted.iter();
+        for (position, id) in current.iter().enumerate() {
+            let id = if listed.contains(id) {
+                next.next().unwrap_or(id)
+            } else {
+                id
+            };
+            tx.execute(
+                "UPDATE tasks SET position = ?1 WHERE id = ?2 AND position IS NOT ?1",
+                params![position as i64, id],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn delete_task(&self, id: i64) -> Result<(), DbError> {
@@ -1011,11 +1070,11 @@ mod tests {
         let path = dir.path().join("tasks.db");
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 7);
+        assert_eq!(db.schema_version().unwrap(), 8);
         drop(db);
 
         let reopened = Database::open(&path).unwrap();
-        assert_eq!(reopened.schema_version().unwrap(), 7);
+        assert_eq!(reopened.schema_version().unwrap(), 8);
         assert_eq!(reopened.list_projects().unwrap().len(), 1);
     }
 
@@ -1344,6 +1403,65 @@ mod tests {
     }
 
     #[test]
+    fn reorders_open_tasks_and_puts_new_and_reopened_ones_first() {
+        let (_dir, db) = test_db();
+        let create = |title: &str, project: &str| {
+            db.create_task(CreateTaskInput {
+                title: title.into(),
+                description: String::new(),
+                project: Some(ProjectRef::Name(project.into())),
+                project_id: None,
+            })
+            .unwrap()
+            .id
+        };
+        let order = || -> Vec<i64> {
+            db.list_tasks(Some(false), None)
+                .unwrap()
+                .into_iter()
+                .map(|t| t.id)
+                .collect()
+        };
+
+        let a = create("a", "One");
+        let b = create("b", "Two");
+        let c = create("c", "One");
+        let d = create("d", "Two");
+        assert_eq!(order(), vec![d, c, b, a]);
+
+        db.reorder_tasks(&[a, b, c, d]).unwrap();
+        assert_eq!(order(), vec![a, b, c, d]);
+
+        // A project view only lists its own tasks; the others keep their places.
+        db.reorder_tasks(&[c, a, a, 999]).unwrap();
+        assert_eq!(order(), vec![c, b, a, d]);
+
+        let e = create("e", "One");
+        assert_eq!(order(), vec![e, c, b, a, d]);
+
+        db.update_task(
+            a,
+            UpdateTaskInput {
+                completed: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        db.reorder_tasks(&[a, d, e]).unwrap();
+        assert_eq!(order(), vec![d, c, b, e]);
+
+        db.reopen_task(
+            a,
+            ReopenTaskInput {
+                author: String::new(),
+                comment: "again".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(order(), vec![a, d, c, b, e]);
+    }
+
+    #[test]
     fn revision_increments_on_every_mutation() {
         let (_dir, db) = test_db();
         let r0 = db.revision().unwrap();
@@ -1410,7 +1528,7 @@ mod tests {
         }
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 7);
+        assert_eq!(db.schema_version().unwrap(), 8);
         let tasks = db.list_tasks(None, None).unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "Legacy task");

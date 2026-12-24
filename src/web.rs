@@ -25,6 +25,11 @@ struct ListTasksQuery {
 }
 
 #[derive(Deserialize)]
+struct ReorderTasksInput {
+    ids: Vec<i64>,
+}
+
+#[derive(Deserialize)]
 struct UploadAttachmentQuery {
     filename: Option<String>,
 }
@@ -36,6 +41,7 @@ pub async fn serve(db: Database, port: u16) -> Result<(), Box<dyn std::error::Er
         .route("/api/projects", get(list_projects).post(create_project))
         .route("/api/projects/{id}", delete(delete_project))
         .route("/api/tasks", get(list_tasks).post(create_task))
+        .route("/api/tasks/reorder", post(reorder_tasks))
         .route(
             "/api/tasks/{id}",
             get(get_task)
@@ -149,6 +155,14 @@ async fn reopen_task(
     let id = parse_task_id(&raw_id).map_err(DbError::from)?;
     let task = db.reopen_task(id, input)?;
     Ok(Json(json!(task)))
+}
+
+async fn reorder_tasks(
+    State(db): State<Database>,
+    Json(input): Json<ReorderTasksInput>,
+) -> Result<StatusCode, ApiError> {
+    db.reorder_tasks(&input.ids)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete_task(

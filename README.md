@@ -15,12 +15,13 @@ For example. I use this MCP as a shared context and a handover tool between two 
 
 - **Multi-project support** with case-insensitive unique project names and `RESTRICT` deletion while tasks exist.
 - **Task management** with human-readable keys (`TASK-1`, `TASK-2`, …), completion timestamps (`completed_at`), open-first grouping/sorting, and compact expandable rows.
+- **Drag-and-drop prioritization** — open tasks can be dragged into any order in the Web UI; new and re-opened tasks start at the top. MCP `list_tasks` returns open tasks in the same order.
 - **Re-open with a reason** — a completed task can only be reopened with a comment, which is saved to its thread.
 - **Comment / handover threads** on every task with optional author names so agents and developers can log progress without overwriting the task description.
 - **Image & file attachments** on both tasks and comments (stored as SQLite `BLOB`s with `ON DELETE CASCADE`; images render as clickable thumbnails, other files as icons with sizes).
 - **Sanitized Markdown rendering** in task descriptions and comments (pure DOM-node renderer, zero `innerHTML`, strict URL allowlist: `https://`, `http://`, `mailto:`, `/`).
 - **Live auto-refresh** in the Web UI backed by SQLite `meta.revision` triggers (`GET /api/revision`), preserving open rows and in-progress edits/replies across both Web UI and MCP writes.
-- **Automatic versioned migrations** (`PRAGMA user_version`, currently v7) executed transactionally on startup.
+- **Automatic versioned migrations** (`PRAGMA user_version`, currently v8) executed transactionally on startup.
 - **Zero external frontend dependencies** — the dark single-page UI is embedded directly into the binary via `include_str!`.
 
 ## Build & Test
@@ -100,7 +101,7 @@ All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed ke
 | Tool | Parameters | Description |
 | --- | --- | --- |
 | `create_task` | `title` *(string, required)*<br>`description?` *(string)*<br>`project?` *(string \| integer)*<br>`attachments?` *(string[])* | Create a task. Defaults to project `"General"`; passing a missing project name auto-creates it. `attachments` takes local file paths. |
-| `list_tasks` | `completed?` *(boolean)*<br>`project?` *(string \| integer)* | List tasks ordered open-first (`created_at DESC`), then completed (`completed_at DESC`). Includes `attachments` and `comments`. |
+| `list_tasks` | `completed?` *(boolean)*<br>`project?` *(string \| integer)* | List tasks ordered open-first (priority order set in the Web UI; unprioritized ones first, `created_at DESC`), then completed (`completed_at DESC`). Includes `attachments` and `comments`. |
 | `get_task` | `id` *(string \| integer, required)* | Fetch a single task with its metadata, `attachments`, and `comments`. |
 | `update_task` | `id` *(string \| integer, required)*<br>`title?` *(string)*<br>`description?` *(string)*<br>`completed?` *(boolean)*<br>`project?` *(string \| integer)*<br>`attachments?` *(string[])* | Update fields, mark completed (sets `completed_at`), move between projects, or attach additional files. Setting `completed: false` on a completed task fails; use `reopen_task`. |
 | `reopen_task` | `id` *(string \| integer, required)*<br>`comment` *(string, required)*<br>`author?` *(string)* | Reopen a completed task (clears `completed_at`) and add the reason to its comment thread. Fails without a comment. |
@@ -131,6 +132,7 @@ All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed ke
 - `GET /api/tasks/{id}` — get a single task (with `attachments` and `comments`).
 - `PUT /api/tasks/{id}` / `PATCH /api/tasks/{id}` — update a task (`completed: false` on a completed task returns `409`; use the reopen endpoint).
 - `POST /api/tasks/{id}/reopen` — reopen a completed task (`{ "comment": "...", "author?": "..." }`); `comment` is required.
+- `POST /api/tasks/reorder` — set the priority order of open tasks (`{ "ids": [3, 1, 2] }`); the listed tasks trade places among themselves, others stay put.
 - `DELETE /api/tasks/{id}` — delete a task (cascades comments and attachments).
 
 ### Comments
