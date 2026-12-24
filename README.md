@@ -152,3 +152,7 @@ All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed ke
 - Uploaded filenames are sanitized to strip path separators, quotes, and control characters.
 - Task descriptions and comments are rendered via a pure DOM-node Markdown parser with no `innerHTML`, ensuring raw HTML/scripts are always displayed as literal text and link schemes are restricted to `https://`, `http://`, `mailto:`, and relative `/` paths.
 - Attachment downloads include `X-Content-Type-Options: nosniff`.
+
+## Author
+
+Designed by Erno Pakarinen, implemented by Claude, Antigravity and Codex. Comments: mailto: codesmith.moonlite (at) gmail.com
