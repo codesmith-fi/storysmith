@@ -204,7 +204,7 @@ All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed ke
 ## Security Notes
 
 - MCP tools attach only regular files, at most 25 MB each, inside the directories set with `--attach-dir` / `TASKMANAGER_ATTACH_DIRS`. Symlinks and `..` are resolved before the check, and hidden files and directories below an allowed directory are refused (list a hidden directory itself to allow it). Use absolute paths without `~`. One refused file fails the whole call without changing anything.
-- The Web UI binds strictly to `127.0.0.1` (localhost only).
+- The Web UI binds strictly to `127.0.0.1` (localhost only) and validates `Host`, `Origin` (when present), and `Sec-Fetch-Site` (on `/api/*`) headers against the bound loopback address and port to mitigate DNS rebinding and cross-site browser requests.
 - Uploaded filenames are sanitized to strip path separators, quotes, and control characters.
 - Task descriptions and comments are rendered via a pure DOM-node Markdown parser with no `innerHTML`, ensuring raw HTML/scripts are always displayed as literal text and link schemes are restricted to `https://`, `http://`, `mailto:`, and relative `/` paths.
 - Attachment downloads include `X-Content-Type-Options: nosniff` and a strict `Content-Security-Policy` (`default-src 'none'; sandbox`, or `default-src 'none'` for PDFs). Only safe media, plain text, and PDFs are served `inline`; active or unknown types (including HTML, SVG, and XML) are forced to `Content-Disposition: attachment` to prevent Stored XSS.

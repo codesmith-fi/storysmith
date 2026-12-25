@@ -1,8 +1,9 @@
 use std::net::SocketAddr;
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -33,8 +34,8 @@ struct UploadAttachmentQuery {
     filename: Option<String>,
 }
 
-pub async fn serve(db: Database, port: u16) -> Result<(), Box<dyn std::error::Error>> {
-    let app = Router::new()
+fn build_router(db: Database, port: u16) -> Router {
+    Router::new()
         .route("/", get(index))
         .route("/api/revision", get(get_revision))
         .route("/api/projects", get(list_projects).post(create_project))
@@ -66,13 +67,81 @@ pub async fn serve(db: Database, port: u16) -> Result<(), Box<dyn std::error::Er
             "/api/comments/{id}/attachments",
             post(upload_comment_attachment).layer(DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES)),
         )
-        .with_state(db);
+        .layer(middleware::from_fn_with_state(port, require_local_origin))
+        .with_state(db)
+}
 
+pub async fn serve(db: Database, port: u16) -> Result<(), Box<dyn std::error::Error>> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    eprintln!("storysmith UI listening at http://{addr}");
+    let bound_port = listener.local_addr()?.port();
+    let app = build_router(db, bound_port);
+    eprintln!("storysmith UI listening at http://127.0.0.1:{bound_port}");
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+fn is_allowed_host(host: &str, port: u16) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    let with_port = [
+        format!("127.0.0.1:{port}"),
+        format!("localhost:{port}"),
+        format!("[::1]:{port}"),
+    ];
+    if with_port.iter().any(|allowed| lower == *allowed) {
+        return true;
+    }
+    port == 80 && matches!(lower.as_str(), "127.0.0.1" | "localhost" | "[::1]")
+}
+
+fn is_allowed_origin(origin: &str, port: u16) -> bool {
+    let lower = origin.trim().to_ascii_lowercase();
+    let with_port = [
+        format!("http://127.0.0.1:{port}"),
+        format!("http://localhost:{port}"),
+        format!("http://[::1]:{port}"),
+    ];
+    if with_port.iter().any(|allowed| lower == *allowed) {
+        return true;
+    }
+    port == 80
+        && matches!(
+            lower.as_str(),
+            "http://127.0.0.1" | "http://localhost" | "http://[::1]"
+        )
+}
+
+fn validate_local_request(headers: &HeaderMap, path: &str, port: u16) -> Result<(), &'static str> {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .ok_or("Missing or invalid Host header")?;
+    if !is_allowed_host(host, port) {
+        return Err("Disallowed Host header");
+    }
+
+    if let Some(origin_val) = headers.get(header::ORIGIN) {
+        let origin = origin_val.to_str().map_err(|_| "Invalid Origin header")?;
+        if !is_allowed_origin(origin, port) {
+            return Err("Disallowed Origin header");
+        }
+    }
+
+    if path.starts_with("/api/")
+        && let Some(fetch_site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok())
+        && fetch_site.trim().eq_ignore_ascii_case("cross-site")
+    {
+        return Err("Cross-site API requests are not allowed");
+    }
+
+    Ok(())
+}
+
+async fn require_local_origin(State(port): State<u16>, req: Request, next: Next) -> Response {
+    if let Err(msg) = validate_local_request(req.headers(), req.uri().path(), port) {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": msg }))).into_response();
+    }
+    next.run(req).await
 }
 
 async fn index() -> Html<&'static str> {
@@ -397,5 +466,77 @@ mod tests {
                 .unwrap();
             assert_eq!(nosniff, "nosniff");
         }
+    }
+
+    #[test]
+    fn validates_local_host_origin_and_fetch_site() {
+        let make_headers = |pairs: &[(&str, &str)]| {
+            let mut map = HeaderMap::new();
+            for &(k, v) in pairs {
+                map.insert(
+                    header::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                    header::HeaderValue::from_str(v).unwrap(),
+                );
+            }
+            map
+        };
+
+        // Allowed local requests (browser same-origin & local curl without Origin).
+        assert!(validate_local_request(&make_headers(&[("host", "127.0.0.1:3030")]), "/api/tasks", 3030).is_ok());
+        assert!(validate_local_request(
+            &make_headers(&[
+                ("host", "localhost:3030"),
+                ("origin", "http://localhost:3030"),
+                ("sec-fetch-site", "same-origin"),
+            ]),
+            "/api/tasks",
+            3030
+        ).is_ok());
+        assert!(validate_local_request(
+            &make_headers(&[("host", "[::1]:3030"), ("origin", "http://[::1]:3030")]),
+            "/api/tasks",
+            3030
+        ).is_ok());
+        assert!(validate_local_request(
+            &make_headers(&[("host", "localhost"), ("origin", "http://localhost")]),
+            "/api/tasks",
+            80
+        ).is_ok());
+        // Top-level navigation to UI from another page is allowed.
+        assert!(validate_local_request(
+            &make_headers(&[("host", "127.0.0.1:3030"), ("sec-fetch-site", "cross-site")]),
+            "/",
+            3030
+        ).is_ok());
+
+        // Missing or foreign Host (DNS rebinding).
+        assert!(validate_local_request(&make_headers(&[]), "/api/tasks", 3030).is_err());
+        assert!(validate_local_request(&make_headers(&[("host", "evil.example:3030")]), "/api/tasks", 3030).is_err());
+        assert!(validate_local_request(&make_headers(&[("host", "127.0.0.1:9999")]), "/api/tasks", 3030).is_err());
+        assert!(validate_local_request(&make_headers(&[("host", "localhost")]), "/api/tasks", 3030).is_err());
+
+        // Foreign or null Origin (CSRF / sandboxed iframe).
+        assert!(validate_local_request(
+            &make_headers(&[("host", "127.0.0.1:3030"), ("origin", "http://evil.example")]),
+            "/api/tasks",
+            3030
+        ).is_err());
+        assert!(validate_local_request(
+            &make_headers(&[("host", "127.0.0.1:3030"), ("origin", "http://127.0.0.1:3030.evil.example")]),
+            "/api/tasks",
+            3030
+        ).is_err());
+        assert!(validate_local_request(
+            &make_headers(&[("host", "127.0.0.1:3030"), ("origin", "null")]),
+            "/api/tasks",
+            3030
+        ).is_err());
+
+        // Cross-site API request via Sec-Fetch-Site.
+        assert!(validate_local_request(
+            &make_headers(&[("host", "127.0.0.1:3030"), ("sec-fetch-site", "cross-site")]),
+            "/api/tasks/1/attachments",
+            3030
+        ).is_err());
     }
 }
