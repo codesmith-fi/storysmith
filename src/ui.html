@@ -595,6 +595,52 @@
       word-break: break-word;
     }
 
+    .view-toggle {
+      display: inline-flex;
+      justify-self: end;
+      gap: 0.25rem;
+    }
+
+    .view-toggle button {
+      padding: 0.2rem 0.6rem;
+      font-size: 0.76rem;
+    }
+
+    .view-toggle button[aria-pressed="true"] {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .md-raw {
+      display: grid;
+      gap: 0.3rem;
+      justify-items: end;
+    }
+
+    .md-raw pre {
+      justify-self: stretch;
+      margin: 0;
+      padding: 0.55rem 0.65rem;
+      background: #10131a;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.82rem;
+      color: #d0d5e2;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .md-raw button {
+      padding: 0.2rem 0.6rem;
+      font-size: 0.76rem;
+    }
+
+    .task-details:not(.show-raw) .md-raw,
+    .task-details.show-raw .md-rendered {
+      display: none;
+    }
+
     .attachments-grid {
       display: flex;
       flex-wrap: wrap;
@@ -1033,6 +1079,7 @@
             <li><strong>Prioritize:</strong> drag an open task by its <code>⠿</code> handle to move it up or down. New and re-opened tasks start at the top.</li>
             <li><strong>Attach files:</strong> images appear as thumbnails; other files show an icon and size. Click any attachment to open it in a new tab.</li>
             <li><strong>Reply in a thread:</strong> click any task row to expand it, then add a comment/handover note with optional author name and file attachments.</li>
+            <li><strong>Copy Markdown:</strong> in an expanded task, switch from <em>HTML</em> to <em>Markdown</em> to see the description and comments as written, each with a <em>Copy</em> button.</li>
             <li><strong>Complete a task:</strong> click <em>Complete</em> (or tick its checkbox).</li>
             <li><strong>Re-open a completed task:</strong> click <em>Re-open</em> (or clear its checkbox) and write a comment stating the reason. The task is not reopened without one.</li>
           </ol>
@@ -1072,6 +1119,7 @@
       editingId: null,
       draggingId: null,
       expandedIds: new Set(),
+      rawIds: new Set(),
       commentDrafts: new Map(),
       commentAuthor: localStorage.getItem('storysmith_author') || '',
       projects: [],
@@ -1418,6 +1466,76 @@
       }
 
       return container;
+    }
+
+    async function copyText(text, source) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch {
+        // Permission denied, or no Clipboard API (plain HTTP off localhost).
+      }
+      const range = document.createRange();
+      range.selectNodeContents(source);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      if (!document.execCommand('copy')) throw new Error('Copying failed, the text is selected for manual copy');
+    }
+
+    // Both views are built up front so switching never re-renders the card
+    // (which would drop files picked in the comment form).
+    function renderMarkdownViews(text) {
+      const rendered = renderMarkdown(text, 'md-content md-rendered');
+
+      const raw = document.createElement('div');
+      raw.className = 'md-raw';
+      const pre = document.createElement('pre');
+      pre.textContent = text;
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.textContent = 'Copy';
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await copyText(text, pre);
+          copyBtn.textContent = 'Copied';
+          setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1500);
+        } catch (err) {
+          setError(err.message);
+        }
+      });
+      raw.append(copyBtn, pre);
+
+      return [rendered, raw];
+    }
+
+    function renderViewToggle(taskId, details) {
+      const toggle = document.createElement('div');
+      toggle.className = 'view-toggle';
+      toggle.setAttribute('role', 'group');
+      toggle.setAttribute('aria-label', 'Text view');
+
+      const buttons = [['HTML', false], ['Markdown', true]].map(([label, raw]) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = label;
+        btn.addEventListener('click', () => {
+          if (raw) state.rawIds.add(taskId);
+          else state.rawIds.delete(taskId);
+          apply();
+        });
+        return [btn, raw];
+      });
+
+      function apply() {
+        const showRaw = state.rawIds.has(taskId);
+        details.classList.toggle('show-raw', showRaw);
+        for (const [btn, raw] of buttons) btn.setAttribute('aria-pressed', String(raw === showRaw));
+      }
+
+      apply();
+      toggle.append(...buttons.map(([btn]) => btn));
+      return toggle;
     }
 
     function renderAttachmentGrid(attachments) {
@@ -1767,8 +1885,12 @@
           details.className = 'task-details';
           details.addEventListener('click', (e) => e.stopPropagation());
 
+          if (hasDesc || hasComments) {
+            details.appendChild(renderViewToggle(task.id, details));
+          }
+
           if (hasDesc) {
-            details.appendChild(renderMarkdown(task.description, 'md-content'));
+            details.append(...renderMarkdownViews(task.description));
           }
 
           if (hasAttachments) {
@@ -1847,7 +1969,7 @@
 
               ch.append(left, delCmt);
 
-              item.append(ch, renderMarkdown(cmt.body, 'md-content'));
+              item.append(ch, ...renderMarkdownViews(cmt.body));
 
               const cmtAttachments = Array.isArray(cmt.attachments) ? cmt.attachments : [];
               if (cmtAttachments.length > 0) {
