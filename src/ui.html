@@ -515,6 +515,9 @@
     .task-body {
       flex: 1;
       min-width: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: 0.65rem;
     }
 
     .task-title-row {
@@ -580,6 +583,7 @@
     }
 
     .task-details {
+      grid-column: 1;
       margin-top: 0.45rem;
       padding-top: 0.45rem;
       border-top: 1px solid var(--border);
@@ -595,13 +599,22 @@
       word-break: break-word;
     }
 
+    /* Offset matches .task-details, so the buttons top-align with the text. */
+    .view-tools {
+      grid-column: 2;
+      align-self: start;
+      display: flex;
+      gap: 0.25rem;
+      margin-top: 0.45rem;
+      padding-top: calc(0.45rem + 1px);
+    }
+
     .view-toggle {
       display: inline-flex;
-      justify-self: end;
       gap: 0.25rem;
     }
 
-    .view-toggle button {
+    .view-tools button {
       padding: 0.2rem 0.6rem;
       font-size: 0.76rem;
     }
@@ -636,8 +649,9 @@
       font-size: 0.76rem;
     }
 
-    .task-details:not(.show-raw) .md-raw,
-    .task-details.show-raw .md-rendered {
+    .task-body:not(.show-raw) .md-raw,
+    .task-body:not(.show-raw) .desc-copy,
+    .task-body.show-raw .md-rendered {
       display: none;
     }
 
@@ -964,6 +978,7 @@
     }
 
     .task-buttons {
+      align-self: start;
       display: flex;
       gap: 0.25rem;
       flex-shrink: 0;
@@ -980,6 +995,14 @@
     .edit-form {
       display: grid;
       gap: 0.5rem;
+    }
+
+    /* Too narrow for a button column: stack buttons and view tools. */
+    @media (max-width: 600px) {
+      .task-body { grid-template-columns: minmax(0, 1fr); }
+      .task-body > .task-buttons { margin-top: 0.45rem; }
+      .task-body > .view-tools { grid-column: 1; grid-row: 3; margin-top: 0.25rem; padding-top: 0; }
+      .task-body > .task-details { grid-row: 4; }
     }
   </style>
 </head>
@@ -1504,12 +1527,12 @@
           setError(err.message);
         }
       });
-      raw.append(copyBtn, pre);
+      raw.append(pre);
 
-      return [rendered, raw];
+      return [rendered, raw, copyBtn];
     }
 
-    function renderViewToggle(taskId, details) {
+    function renderViewToggle(taskId, body) {
       const toggle = document.createElement('div');
       toggle.className = 'view-toggle';
       toggle.setAttribute('role', 'group');
@@ -1529,7 +1552,7 @@
 
       function apply() {
         const showRaw = state.rawIds.has(taskId);
-        details.classList.toggle('show-raw', showRaw);
+        body.classList.toggle('show-raw', showRaw);
         for (const [btn, raw] of buttons) btn.setAttribute('aria-pressed', String(raw === showRaw));
       }
 
@@ -1878,19 +1901,28 @@
           meta.append(doneInfo);
         }
 
-        body.append(titleRow, meta);
+        const headline = document.createElement('div');
+        headline.append(titleRow, meta);
+        body.append(headline);
 
         if (isExpanded) {
           const details = document.createElement('div');
           details.className = 'task-details';
           details.addEventListener('click', (e) => e.stopPropagation());
 
+          let tools = null;
           if (hasDesc || hasComments) {
-            details.appendChild(renderViewToggle(task.id, details));
+            tools = document.createElement('div');
+            tools.className = 'view-tools';
+            tools.addEventListener('click', (e) => e.stopPropagation());
+            tools.appendChild(renderViewToggle(task.id, body));
           }
 
           if (hasDesc) {
-            details.append(...renderMarkdownViews(task.description));
+            const [rendered, raw, copyBtn] = renderMarkdownViews(task.description);
+            copyBtn.classList.add('desc-copy');
+            details.append(rendered, raw);
+            tools.appendChild(copyBtn);
           }
 
           if (hasAttachments) {
@@ -1969,7 +2001,9 @@
 
               ch.append(left, delCmt);
 
-              item.append(ch, ...renderMarkdownViews(cmt.body));
+              const [rendered, raw, copyBtn] = renderMarkdownViews(cmt.body);
+              raw.prepend(copyBtn);
+              item.append(ch, rendered, raw);
 
               const cmtAttachments = Array.isArray(cmt.attachments) ? cmt.attachments : [];
               if (cmtAttachments.length > 0) {
@@ -2052,6 +2086,7 @@
           details.appendChild(commentsSection);
 
           body.appendChild(details);
+          if (tools) body.appendChild(tools);
         }
 
         const buttons = document.createElement('div');
@@ -2102,7 +2137,9 @@
           buttons.append(completeBtn);
         }
         buttons.append(editBtn, delBtn);
-        header.append(checkbox, body, buttons);
+        // Buttons share the body grid so the view tools can line up with the text.
+        body.insertBefore(buttons, body.querySelector('.task-details'));
+        header.append(checkbox, body);
         if (!task.completed && state.tasks.filter(t => !t.completed).length > 1) {
           header.prepend(makeDragHandle(card, task));
         }
