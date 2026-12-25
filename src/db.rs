@@ -677,22 +677,6 @@ impl Database {
         })
     }
 
-    pub fn add_attachment_from_path(
-        &self,
-        task_id: i64,
-        path: &Path,
-        override_filename: Option<&str>,
-    ) -> Result<Attachment, DbError> {
-        let data = std::fs::read(path)?;
-        let filename = override_filename
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .or_else(|| path.file_name().map(|s| s.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "attachment".to_string());
-        self.add_attachment(task_id, &filename, None, &data)
-    }
-
     pub fn add_comment_attachment(
         &self,
         comment_id: i64,
@@ -743,22 +727,6 @@ impl Database {
             size,
             created_at,
         })
-    }
-
-    pub fn add_comment_attachment_from_path(
-        &self,
-        comment_id: i64,
-        path: &Path,
-        override_filename: Option<&str>,
-    ) -> Result<Attachment, DbError> {
-        let data = std::fs::read(path)?;
-        let filename = override_filename
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .or_else(|| path.file_name().map(|s| s.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "attachment".to_string());
-        self.add_comment_attachment(comment_id, &filename, None, &data)
     }
 
     pub fn get_attachment_data(&self, attachment_id: i64) -> Result<(Attachment, Vec<u8>), DbError> {
@@ -1157,7 +1125,7 @@ mod tests {
 
     #[test]
     fn attachment_crud_and_cascade_delete() {
-        let (dir, db) = test_db();
+        let (_dir, db) = test_db();
         let task = db
             .create_task(CreateTaskInput {
                 title: "Bug with screenshot".into(),
@@ -1167,12 +1135,12 @@ mod tests {
             })
             .unwrap();
 
-        let img_path = dir.path().join("shot.png");
         let img_bytes = b"\x89PNG\r\n\x1a\nfake";
-        std::fs::write(&img_path, img_bytes).unwrap();
 
         let rev_before = db.revision().unwrap();
-        let att1 = db.add_attachment_from_path(task.id, &img_path, None).unwrap();
+        let att1 = db
+            .add_attachment(task.id, "shot.png", None, img_bytes)
+            .unwrap();
         assert_eq!(att1.filename, "shot.png");
         assert_eq!(att1.mime_type, "image/png");
         assert_eq!(att1.size, img_bytes.len() as i64);

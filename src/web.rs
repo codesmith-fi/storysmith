@@ -12,11 +12,10 @@ use serde_json::json;
 use crate::db::{Database, DbError};
 use crate::model::{
     CreateCommentInput, CreateProjectInput, CreateTaskInput, ProjectRef, ReopenTaskInput,
-    UpdateTaskInput, parse_task_id,
+    UpdateTaskInput, MAX_ATTACHMENT_BYTES, parse_task_id,
 };
 
 const INDEX_HTML: &str = include_str!("ui.html");
-const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct ListTasksQuery {
@@ -52,7 +51,7 @@ pub async fn serve(db: Database, port: u16) -> Result<(), Box<dyn std::error::Er
         .route("/api/tasks/{id}/reopen", post(reopen_task))
         .route(
             "/api/tasks/{id}/attachments",
-            post(upload_attachment).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
+            post(upload_attachment).layer(DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES)),
         )
         .route(
             "/api/attachments/{id}",
@@ -65,7 +64,7 @@ pub async fn serve(db: Database, port: u16) -> Result<(), Box<dyn std::error::Er
         .route("/api/comments/{id}", delete(delete_comment))
         .route(
             "/api/comments/{id}/attachments",
-            post(upload_comment_attachment).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
+            post(upload_comment_attachment).layer(DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES)),
         )
         .with_state(db);
 

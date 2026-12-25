@@ -2,6 +2,7 @@ use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+use crate::attach::{AttachPolicy, LoadedFile};
 use crate::db::{Database, DbError};
 use crate::model::{
     CreateCommentInput, CreateProjectInput, CreateTaskInput, ProjectRef, ReopenTaskInput,
@@ -15,7 +16,7 @@ fn log_stderr(msg: &str) {
     eprintln!("[{ts}] mcp: {msg}");
 }
 
-pub async fn run_stdio(db: Database) -> Result<(), Box<dyn std::error::Error>> {
+pub async fn run_stdio(db: Database, policy: AttachPolicy) -> Result<(), Box<dyn std::error::Error>> {
     let stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
     let mut lines = BufReader::new(stdin).lines();
@@ -29,7 +30,7 @@ pub async fn run_stdio(db: Database) -> Result<(), Box<dyn std::error::Error>> {
         let response = match serde_json::from_str::<Value>(trimmed) {
             Ok(msg) => {
                 log_request(&msg);
-                handle_message(&db, msg)
+                handle_message(&db, &policy, msg)
             }
             Err(err) => {
                 log_stderr(&format!("invalid JSON: {err}"));
@@ -71,7 +72,7 @@ fn log_request(msg: &Value) {
     }
 }
 
-fn handle_message(db: &Database, msg: Value) -> Option<Value> {
+fn handle_message(db: &Database, policy: &AttachPolicy, msg: Value) -> Option<Value> {
     let id = msg.get("id").cloned();
     let method = match msg.get("method").and_then(Value::as_str) {
         Some(m) => m,
@@ -100,14 +101,17 @@ fn handle_message(db: &Database, msg: Value) -> Option<Value> {
         ),
         "ping" => json_rpc_result(req_id, json!({})),
         "tools/list" => json_rpc_result(req_id, json!({ "tools": tool_definitions() })),
-        "tools/call" => handle_tool_call(db, req_id, &params),
+        "tools/call" => handle_tool_call(db, policy, req_id, &params),
         _ => json_rpc_error(req_id, -32601, format!("Method not found: {method}")),
     };
 
     Some(resp)
 }
 
-fn handle_tool_call(db: &Database, req_id: Value, params: &Value) -> Value {
+fn handle_tool_call(
+    db: &Database,
+    policy: &AttachPolicy,
+    req_id: Value, params: &Value) -> Value {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return json_rpc_error(req_id, -32602, "Invalid params: missing tool name");
     };
@@ -120,14 +124,14 @@ fn handle_tool_call(db: &Database, req_id: Value, params: &Value) -> Value {
         "create_project" => call_create_project(db, &args),
         "list_projects" => call_list_projects(db),
         "delete_project" => call_delete_project(db, &args),
-        "create_task" => call_create_task(db, &args),
+        "create_task" => call_create_task(db, policy, &args),
         "list_tasks" => call_list_tasks(db, &args),
         "get_task" => call_get_task(db, &args),
-        "update_task" => call_update_task(db, &args),
+        "update_task" => call_update_task(db, policy, &args),
         "reopen_task" => call_reopen_task(db, &args),
         "delete_task" => call_delete_task(db, &args),
         "delete_attachment" => call_delete_attachment(db, &args),
-        "add_comment" => call_add_comment(db, &args),
+        "add_comment" => call_add_comment(db, policy, &args),
         "delete_comment" => call_delete_comment(db, &args),
         _ => {
             return json_rpc_error(req_id, -32602, format!("Unknown tool: {name}"));
@@ -180,15 +184,15 @@ fn call_delete_project(db: &Database, args: &Value) -> Result<String, String> {
     Ok(format!("Deleted project '{raw}'"))
 }
 
-fn call_create_task(db: &Database, args: &Value) -> Result<String, String> {
+fn call_create_task(db: &Database, policy: &AttachPolicy, args: &Value) -> Result<String, String> {
     let input: CreateTaskInput =
         serde_json::from_value(args.clone()).map_err(|e| format!("Invalid arguments: {e}"))?;
+    let files = load_attachments(policy, args)?;
     let mut task = db.create_task(input).map_err(|e| e.to_string())?;
-    let attachment_paths = extract_attachment_paths(args)?;
-    if !attachment_paths.is_empty() {
-        for path_str in attachment_paths {
-            db.add_attachment_from_path(task.id, std::path::Path::new(&path_str), None)
-                .map_err(|e| format!("Failed to attach '{path_str}': {e}"))?;
+    if !files.is_empty() {
+        for file in files {
+            db.add_attachment(task.id, &file.filename, None, &file.data)
+                .map_err(|e| format!("Failed to attach '{}': {e}", file.filename))?;
         }
         task = db.get_task(task.id).map_err(|e| e.to_string())?;
     }
@@ -210,7 +214,7 @@ fn call_get_task(db: &Database, args: &Value) -> Result<String, String> {
     serde_json::to_string_pretty(&task).map_err(|e| e.to_string())
 }
 
-fn call_update_task(db: &Database, args: &Value) -> Result<String, String> {
+fn call_update_task(db: &Database, policy: &AttachPolicy, args: &Value) -> Result<String, String> {
     let id = extract_id(args)?;
     let input = UpdateTaskInput {
         title: args.get("title").and_then(Value::as_str).map(String::from),
@@ -222,17 +226,17 @@ fn call_update_task(db: &Database, args: &Value) -> Result<String, String> {
         project: extract_project_ref(args),
         project_id: args.get("project_id").and_then(Value::as_i64),
     };
+    let files = load_attachments(policy, args)?;
     let mut task = db.update_task(id, input).map_err(|e| match e {
         DbError::ReopenRequiresComment(id) => format!(
             "TASK-{id} is completed: use the reopen_task tool with a comment stating the reason"
         ),
         other => other.to_string(),
     })?;
-    let attachment_paths = extract_attachment_paths(args)?;
-    if !attachment_paths.is_empty() {
-        for path_str in attachment_paths {
-            db.add_attachment_from_path(task.id, std::path::Path::new(&path_str), None)
-                .map_err(|e| format!("Failed to attach '{path_str}': {e}"))?;
+    if !files.is_empty() {
+        for file in files {
+            db.add_attachment(task.id, &file.filename, None, &file.data)
+                .map_err(|e| format!("Failed to attach '{}': {e}", file.filename))?;
         }
         task = db.get_task(task.id).map_err(|e| e.to_string())?;
     }
@@ -271,7 +275,7 @@ fn call_delete_attachment(db: &Database, args: &Value) -> Result<String, String>
     Ok(format!("Deleted attachment {att_id}"))
 }
 
-fn call_add_comment(db: &Database, args: &Value) -> Result<String, String> {
+fn call_add_comment(db: &Database, policy: &AttachPolicy, args: &Value) -> Result<String, String> {
     let task_id = extract_id(args)?;
     let body = args
         .get("body")
@@ -282,6 +286,7 @@ fn call_add_comment(db: &Database, args: &Value) -> Result<String, String> {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    let files = load_attachments(policy, args)?;
     let mut comment = db
         .add_comment(
             task_id,
@@ -291,14 +296,11 @@ fn call_add_comment(db: &Database, args: &Value) -> Result<String, String> {
             },
         )
         .map_err(|e| e.to_string())?;
-    let attachment_paths = extract_attachment_paths(args)?;
-    if !attachment_paths.is_empty() {
-        for path_str in attachment_paths {
-            let att = db
-                .add_comment_attachment_from_path(comment.id, std::path::Path::new(&path_str), None)
-                .map_err(|e| format!("Failed to attach '{path_str}': {e}"))?;
-            comment.attachments.push(att);
-        }
+    for file in files {
+        let att = db
+            .add_comment_attachment(comment.id, &file.filename, None, &file.data)
+            .map_err(|e| format!("Failed to attach '{}': {e}", file.filename))?;
+        comment.attachments.push(att);
     }
     serde_json::to_string_pretty(&comment).map_err(|e| e.to_string())
 }
@@ -319,6 +321,17 @@ fn call_delete_comment(db: &Database, args: &Value) -> Result<String, String> {
     };
     db.delete_comment(comment_id).map_err(|e| e.to_string())?;
     Ok(format!("Deleted comment {comment_id}"))
+}
+
+fn load_attachments(policy: &AttachPolicy, args: &Value) -> Result<Vec<LoadedFile>, String> {
+    extract_attachment_paths(args)?
+        .iter()
+        .map(|path| {
+            policy
+                .load(std::path::Path::new(path))
+                .map_err(|e| format!("Failed to attach '{path}': {e}"))
+        })
+        .collect()
 }
 
 fn extract_attachment_paths(args: &Value) -> Result<Vec<String>, String> {
@@ -438,7 +451,7 @@ fn tool_definitions() -> Value {
                     "attachments": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "Optional local file paths to attach (images or other files)"
+                        "description": "Optional local file paths to attach (max 25 MB each). Only non-hidden files inside the directories the user has allowed are accepted."
                     }
                 },
                 "required": ["title"]
@@ -480,7 +493,7 @@ fn tool_definitions() -> Value {
                     "attachments": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "Optional local file paths to attach (images or other files)"
+                        "description": "Optional local file paths to attach (max 25 MB each). Only non-hidden files inside the directories the user has allowed are accepted."
                     }
                 },
                 "required": ["id"]
@@ -562,9 +575,11 @@ mod tests {
     fn handles_mcp_lifecycle_projects_and_tool_calls() {
         let dir = tempdir().unwrap();
         let db = Database::open(dir.path().join("tasks.db")).unwrap();
+        let policy = AttachPolicy::default();
 
         let init = handle_message(
             &db,
+            &policy,
             json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
         )
         .unwrap();
@@ -574,6 +589,7 @@ mod tests {
         assert!(
             handle_message(
                 &db,
+                &policy,
                 json!({"jsonrpc": "2.0", "method": "notifications/initialized"})
             )
             .is_none()
@@ -581,6 +597,7 @@ mod tests {
 
         let tools = handle_message(
             &db,
+            &policy,
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
@@ -588,6 +605,7 @@ mod tests {
 
         let proj = handle_message(
             &db,
+            &policy,
             json!({
                 "jsonrpc": "2.0",
                 "id": 3,
@@ -603,6 +621,7 @@ mod tests {
 
         let created = handle_message(
             &db,
+            &policy,
             json!({
                 "jsonrpc": "2.0",
                 "id": 4,
@@ -628,6 +647,7 @@ mod tests {
 
         let listed = handle_message(
             &db,
+            &policy,
             json!({
                 "jsonrpc": "2.0",
                 "id": 5,
@@ -648,6 +668,7 @@ mod tests {
 
         let moved = handle_message(
             &db,
+            &policy,
             json!({
                 "jsonrpc": "2.0",
                 "id": 6,
@@ -673,6 +694,7 @@ mod tests {
 
         let del_proj = handle_message(
             &db,
+            &policy,
             json!({
                 "jsonrpc": "2.0",
                 "id": 7,
@@ -689,6 +711,7 @@ mod tests {
         let call = |name: &str, arguments: Value| {
             let resp = handle_message(
                 &db,
+                &policy,
                 json!({
                     "jsonrpc": "2.0",
                     "id": 9,
@@ -719,6 +742,7 @@ mod tests {
 
         let deleted = handle_message(
             &db,
+            &policy,
             json!({
                 "jsonrpc": "2.0",
                 "id": 8,
@@ -728,5 +752,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(deleted["result"]["isError"], false);
+    }
+
+    #[test]
+    fn refused_attachment_leaves_nothing_behind() {
+        let dir = tempdir().unwrap();
+        let db = Database::open(dir.path().join("tasks.db")).unwrap();
+        let allowed = dir.path().join("allowed");
+        std::fs::create_dir(&allowed).unwrap();
+        std::fs::write(allowed.join("ok.txt"), "ok").unwrap();
+        std::fs::write(dir.path().join("secret.txt"), "secret").unwrap();
+        let (policy, _) = AttachPolicy::new([allowed.clone()]);
+
+        let failed = |name: &str, arguments: Value| {
+            let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                             "params": {"name": name, "arguments": arguments}});
+            handle_message(&db, &policy, msg).unwrap()["result"]["isError"] == true
+        };
+        let ok = allowed.join("ok.txt");
+        let secret = dir.path().join("secret.txt");
+
+        assert!(failed("create_task", json!({"title": "t", "attachments": [ok, secret]})));
+        assert!(db.list_tasks(None, None).unwrap().is_empty());
+
+        assert!(!failed("create_task", json!({"title": "t", "attachments": [ok]})));
+        assert!(failed("update_task", json!({"id": 1, "title": "new", "attachments": [secret]})));
+        assert!(failed("add_comment", json!({"id": 1, "body": "b", "attachments": [secret]})));
+        let task = db.get_task(1).unwrap();
+        assert_eq!(task.title, "t");
+        assert_eq!(task.attachments.len(), 1);
+        assert!(task.comments.is_empty());
     }
 }

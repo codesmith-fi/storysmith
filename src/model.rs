@@ -198,6 +198,9 @@ impl UpdateTaskInput {
     }
 }
 
+/// Largest attachment accepted by both the Web UI and the MCP server.
+pub const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
+
 /// Infers a MIME type from a filename extension.
 pub fn guess_mime_type(filename: &str) -> &'static str {
     let ext = std::path::Path::new(filename)

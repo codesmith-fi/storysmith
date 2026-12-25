@@ -58,6 +58,7 @@ Or run the binary directly:
 
 - `--db <path>` or `TASKMANAGER_DB` env var — path to the SQLite database file.
   - Defaults to `~/.local/share/taskmanager/tasks.db` (or `./tasks.db` if `HOME` is unset).
+- `--attach-dir <path>` (repeatable, `mcp` only) or `TASKMANAGER_ATTACH_DIRS` env var (`:`-separated) — directories the MCP tools may attach files from. **Without it, file attachments over MCP are disabled.** See [Security Notes](#security-notes).
 - `PORT` env var (for `start_local_webui.sh`) or `--port <port>` — Web UI port on `127.0.0.1` (default `3030`).
 
 ## MCP Setup (`mcp_config.json`)
@@ -71,7 +72,8 @@ Add `storysmith` to your MCP client configuration (for Antigravity: `~/.gemini/c
       "command": "/path/to/storysmith/target/release/storysmith",
       "args": ["mcp"],
       "env": {
-        "TASKMANAGER_DB": "/path/to/tasks.db"
+        "TASKMANAGER_DB": "/path/to/tasks.db",
+        "TASKMANAGER_ATTACH_DIRS": "/path/to/projects:/path/to/screenshots"
       }
     }
   }
@@ -100,7 +102,7 @@ All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed ke
 
 | Tool | Parameters | Description |
 | --- | --- | --- |
-| `create_task` | `title` *(string, required)*<br>`description?` *(string)*<br>`project?` *(string \| integer)*<br>`attachments?` *(string[])* | Create a task. Defaults to project `"General"`; passing a missing project name auto-creates it. `attachments` takes local file paths. |
+| `create_task` | `title` *(string, required)*<br>`description?` *(string)*<br>`project?` *(string \| integer)*<br>`attachments?` *(string[])* | Create a task. Defaults to project `"General"`; passing a missing project name auto-creates it. `attachments` takes local file paths inside the [allowed directories](#security-notes). |
 | `list_tasks` | `completed?` *(boolean)*<br>`project?` *(string \| integer)* | List tasks ordered open-first (priority order set in the Web UI; unprioritized ones first, `created_at DESC`), then completed (`completed_at DESC`). Includes `attachments` and `comments`. |
 | `get_task` | `id` *(string \| integer, required)* | Fetch a single task with its metadata, `attachments`, and `comments`. |
 | `update_task` | `id` *(string \| integer, required)*<br>`title?` *(string)*<br>`description?` *(string)*<br>`completed?` *(boolean)*<br>`project?` *(string \| integer)*<br>`attachments?` *(string[])* | Update fields, mark completed (sets `completed_at`), move between projects, or attach additional files. Setting `completed: false` on a completed task fails; use `reopen_task`. |
@@ -148,6 +150,7 @@ All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed ke
 
 ## Security Notes
 
+- MCP tools attach only regular files, at most 25 MB each, inside the directories set with `--attach-dir` / `TASKMANAGER_ATTACH_DIRS`. Symlinks and `..` are resolved before the check, and hidden files and directories below an allowed directory are refused (list a hidden directory itself to allow it). Use absolute paths without `~`. One refused file fails the whole call without changing anything.
 - The Web UI binds strictly to `127.0.0.1` (localhost only).
 - Uploaded filenames are sanitized to strip path separators, quotes, and control characters.
 - Task descriptions and comments are rendered via a pure DOM-node Markdown parser with no `innerHTML`, ensuring raw HTML/scripts are always displayed as literal text and link schemes are restricted to `https://`, `http://`, `mailto:`, and relative `/` paths.

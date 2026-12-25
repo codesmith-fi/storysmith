@@ -1,3 +1,4 @@
+mod attach;
 mod db;
 mod mcp;
 mod model;
@@ -7,6 +8,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
+use crate::attach::AttachPolicy;
 use crate::db::Database;
 
 #[derive(Parser)]
@@ -23,7 +25,12 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Run the MCP JSON-RPC 2.0 server over stdio.
-    Mcp,
+    Mcp {
+        /// Directory that files may be attached from (repeatable). Without any,
+        /// file attachments are disabled.
+        #[arg(long = "attach-dir", env = "TASKMANAGER_ATTACH_DIRS", value_delimiter = ':')]
+        attach_dirs: Vec<String>,
+    },
     /// Start the built-in local Web UI.
     Ui {
         /// Port to bind on 127.0.0.1.
@@ -57,13 +64,18 @@ async fn main() {
     };
 
     let result = match cli.command {
-        Command::Mcp => {
+        Command::Mcp { attach_dirs } => {
             eprintln!(
                 "storysmith mcp v{} starting (db={})",
                 env!("CARGO_PKG_VERSION"),
                 db_path.display()
             );
-            mcp::run_stdio(db).await
+            let (policy, warnings) = AttachPolicy::new(attach_dirs.into_iter().map(PathBuf::from));
+            for warning in warnings {
+                eprintln!("storysmith mcp: {warning}");
+            }
+            eprintln!("storysmith mcp: attachment directories: {:?}", policy.dirs());
+            mcp::run_stdio(db, policy).await
         }
         Command::Ui { port } => {
             eprintln!(
