@@ -61,9 +61,33 @@ Or run the binary directly:
 - `--attach-dir <path>` (repeatable, `mcp` only) or `TASKMANAGER_ATTACH_DIRS` env var (`:`-separated) — directories the MCP tools may attach files from. **Without it, file attachments over MCP are disabled.** See [Security Notes](#security-notes).
 - `PORT` env var (for `start_local_webui.sh`) or `--port <port>` — Web UI port on `127.0.0.1` (default `3030`).
 
-## MCP Setup (`mcp_config.json`)
+## MCP Setup
 
-Add `storysmith` to your MCP client configuration (for Antigravity: `~/.gemini/config/mcp_config.json`):
+Build the binary first (`cargo build --release`). Every client runs the same stdio command, `storysmith mcp`, with these settings:
+
+| Setting | Value |
+| --- | --- |
+| Command | `/path/to/storysmith/target/release/storysmith` |
+| Arguments | `mcp` |
+| `TASKMANAGER_DB` | Database file (optional, see [Configuration](#configuration)). Use the same file in every client to share tasks. |
+| `TASKMANAGER_ATTACH_DIRS` | Directories files may be attached from. **Attachments are disabled without it.** |
+
+In `TASKMANAGER_ATTACH_DIRS`, use absolute paths (`~` and `$HOME` are not expanded) and separate several directories with `:`. Directories that don't exist are ignored with a warning. Restart the client after changing the settings or rebuilding the binary.
+
+### Claude Code
+
+```bash
+claude mcp add storysmith --scope user \
+  -e TASKMANAGER_DB=/path/to/tasks.db \
+  -e TASKMANAGER_ATTACH_DIRS=/home/you/Pictures:/home/you/Videos \
+  -- /path/to/storysmith/target/release/storysmith mcp
+```
+
+Check the result with `claude mcp get storysmith`. To change an existing entry, run `claude mcp remove storysmith --scope user` first, or edit `mcpServers` in `~/.claude.json`.
+
+### Claude desktop app (chat)
+
+Open **Settings → Developer → Edit Config** (`claude_desktop_config.json`) and add:
 
 ```json
 {
@@ -73,18 +97,47 @@ Add `storysmith` to your MCP client configuration (for Antigravity: `~/.gemini/c
       "args": ["mcp"],
       "env": {
         "TASKMANAGER_DB": "/path/to/tasks.db",
-        "TASKMANAGER_ATTACH_DIRS": "/path/to/projects:/path/to/screenshots"
+        "TASKMANAGER_ATTACH_DIRS": "/home/you/Pictures:/home/you/Videos"
       }
     }
   }
 }
 ```
 
-Alternatively, point `"command"` to `"/path/to/storysmith/start_mcp_server.sh"` with `"args": []` to rebuild automatically when sources change.
+### Antigravity
 
-> **Notes**
-> - `stdout` is strictly reserved for JSON-RPC 2.0 messages. Startup info (`db=...`) and request/response logs are written to `stderr`.
-> - If you rebuild the binary while an MCP client already has the server running, restart the MCP server/client so it switches to the new binary.
+Add the same `mcpServers` entry as above to `~/.gemini/config/mcp_config.json`. In the IDE you can open the file from the agent panel: **… → MCP Servers → Manage MCP Servers → View raw config**.
+
+### Codex and the ChatGPT desktop app
+
+The ChatGPT desktop app, Codex CLI and the Codex IDE extension share `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.storysmith]
+command = "/path/to/storysmith/target/release/storysmith"
+args = ["mcp"]
+
+[mcp_servers.storysmith.env]
+TASKMANAGER_DB = "/path/to/tasks.db"
+TASKMANAGER_ATTACH_DIRS = "/home/you/Pictures:/home/you/Videos"
+```
+
+Or with the Codex CLI:
+
+```bash
+codex mcp add storysmith \
+  --env TASKMANAGER_DB=/path/to/tasks.db \
+  --env TASKMANAGER_ATTACH_DIRS=/home/you/Pictures:/home/you/Videos \
+  -- /path/to/storysmith/target/release/storysmith mcp
+```
+
+In the ChatGPT desktop app you can also use **Settings → MCP servers → Add server**, choose **STDIO** and enter the values from the table above.
+
+### Start script
+
+Instead of the binary, a client can run `/path/to/storysmith/start_mcp_server.sh` with no arguments. It rebuilds the binary when the sources change, and takes the same environment variables.
+
+> **Note:** `stdout` is strictly reserved for JSON-RPC 2.0 messages. Startup info (database path, attachment directories) and request/response logs are written to `stderr`.
 
 ## MCP Tools Reference
 
