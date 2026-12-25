@@ -191,16 +191,59 @@ async fn upload_attachment(
     Ok((StatusCode::CREATED, Json(json!(attachment))))
 }
 
+fn is_safe_inline_mime(mime: &str) -> bool {
+    let normalized = mime
+        .split(';')
+        .next()
+        .unwrap_or(mime)
+        .trim()
+        .to_ascii_lowercase();
+    matches!(
+        normalized.as_str(),
+        "image/png"
+            | "image/jpeg"
+            | "image/gif"
+            | "image/webp"
+            | "image/avif"
+            | "image/bmp"
+            | "text/plain"
+            | "application/pdf"
+    ) || normalized.starts_with("audio/")
+        || normalized.starts_with("video/")
+}
+
+fn attachment_csp(mime: &str) -> &'static str {
+    let normalized = mime
+        .split(';')
+        .next()
+        .unwrap_or(mime)
+        .trim()
+        .to_ascii_lowercase();
+    if normalized == "application/pdf" {
+        // `sandbox` can break built-in browser PDF viewers.
+        "default-src 'none'"
+    } else {
+        "default-src 'none'; sandbox"
+    }
+}
+
 async fn download_attachment(
     State(db): State<Database>,
     Path(attachment_id): Path<i64>,
 ) -> Result<Response, ApiError> {
     let (att, data) = db.get_attachment_data(attachment_id)?;
-    let disposition = format!("inline; filename=\"{}\"", att.filename);
+    let disposition_kind = if is_safe_inline_mime(&att.mime_type) {
+        "inline"
+    } else {
+        "attachment"
+    };
+    let disposition = format!("{disposition_kind}; filename=\"{}\"", att.filename);
+    let csp = attachment_csp(&att.mime_type);
     Ok((
         [
             (header::CONTENT_TYPE, att.mime_type),
             (header::CONTENT_DISPOSITION, disposition),
+            (header::CONTENT_SECURITY_POLICY, csp.to_string()),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         ],
         data,
@@ -260,6 +303,7 @@ async fn upload_comment_attachment(
     Ok((StatusCode::CREATED, Json(json!(attachment))))
 }
 
+#[derive(Debug)]
 struct ApiError(DbError);
 
 impl From<DbError> for ApiError {
@@ -283,5 +327,75 @@ impl IntoResponse for ApiError {
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (status, Json(json!({ "error": self.0.to_string() }))).into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn download_attachment_sets_safe_disposition_and_csp() {
+        let dir = tempdir().unwrap();
+        let db = Database::open(dir.path().join("tasks.db")).unwrap();
+        let task = db
+            .create_task(CreateTaskInput {
+                title: "XSS test".into(),
+                description: String::new(),
+                project: None,
+                project_id: None,
+            })
+            .unwrap();
+
+        let cases = [
+            ("shot.png", Some("image/png"), "inline", "default-src 'none'; sandbox"),
+            ("notes.txt", Some("text/plain"), "inline", "default-src 'none'; sandbox"),
+            ("doc.pdf", Some("application/pdf"), "inline", "default-src 'none'"),
+            ("clip.mp4", Some("video/mp4"), "inline", "default-src 'none'; sandbox"),
+            ("audio.mp3", Some("audio/mpeg"), "inline", "default-src 'none'; sandbox"),
+            ("page.html", Some("text/html"), "attachment", "default-src 'none'; sandbox"),
+            ("upper.html", Some("TEXT/HTML; charset=utf-8"), "attachment", "default-src 'none'; sandbox"),
+            ("icon.svg", Some("image/svg+xml"), "attachment", "default-src 'none'; sandbox"),
+            ("doc.xhtml", Some("application/xhtml+xml"), "attachment", "default-src 'none'; sandbox"),
+            ("data.xml", Some("application/xml"), "attachment", "default-src 'none'; sandbox"),
+            ("script.js", Some("application/javascript"), "attachment", "default-src 'none'; sandbox"),
+            ("blob.bin", None, "attachment", "default-src 'none'; sandbox"),
+        ];
+
+        for (filename, mime, expected_disp, expected_csp) in cases {
+            let att = db
+                .add_attachment(task.id, filename, mime, b"test-bytes")
+                .unwrap();
+            let resp = download_attachment(State(db.clone()), Path(att.id))
+                .await
+                .unwrap();
+            let headers = resp.headers();
+
+            let disp = headers
+                .get(header::CONTENT_DISPOSITION)
+                .unwrap()
+                .to_str()
+                .unwrap();
+            assert_eq!(
+                disp,
+                format!("{expected_disp}; filename=\"{filename}\""),
+                "wrong Content-Disposition for {filename}"
+            );
+
+            let csp = headers
+                .get(header::CONTENT_SECURITY_POLICY)
+                .unwrap()
+                .to_str()
+                .unwrap();
+            assert_eq!(csp, expected_csp, "wrong CSP for {filename}");
+
+            let nosniff = headers
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .unwrap()
+                .to_str()
+                .unwrap();
+            assert_eq!(nosniff, "nosniff");
+        }
     }
 }

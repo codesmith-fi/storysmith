@@ -774,6 +774,13 @@
       color: var(--muted);
     }
 
+    .file-limit-hint {
+      font-size: 0.74rem;
+      color: var(--muted);
+      opacity: 0.85;
+      white-space: nowrap;
+    }
+
     .att-add-row {
       display: flex;
       align-items: center;
@@ -1046,9 +1053,10 @@
         <div class="form-footer">
           <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
             <select id="new-project" aria-label="Project"></select>
-            <label class="file-input-label" title="Attach images or files">
+            <label class="file-input-label" title="Attach images or files (max 25 MB each)">
               <span>📎</span>
               <input id="new-files" type="file" multiple />
+              <span class="file-limit-hint">(max 25 MB)</span>
             </label>
           </div>
           <div class="actions-row">
@@ -1100,7 +1108,7 @@
             <li><strong>Create a project:</strong> use the <em>+ New project</em> input in the top bar (or pass a project name via MCP).</li>
             <li><strong>Create a task:</strong> click <em>New Task</em>, enter a title, optional description (Markdown supported), select a project, and optionally pick one or more files via <code>📎</code>.</li>
             <li><strong>Prioritize:</strong> drag an open task by its <code>⠿</code> handle to move it up or down. New and re-opened tasks start at the top.</li>
-            <li><strong>Attach files:</strong> images appear as thumbnails; other files show an icon and size. Click any attachment to open it in a new tab.</li>
+            <li><strong>Attach files:</strong> images appear as thumbnails; other files show an icon and size (max 25 MB per file). Click any attachment to open it in a new tab.</li>
             <li><strong>Reply in a thread:</strong> click any task row to expand it, then add a comment/handover note with optional author name and file attachments.</li>
             <li><strong>Copy Markdown:</strong> in an expanded task, switch from <em>HTML</em> to <em>Markdown</em> to see the description and comments as written, each with a <em>Copy</em> button.</li>
             <li><strong>Complete a task:</strong> click <em>Complete</em> (or tick its checkbox).</li>
@@ -1254,6 +1262,9 @@
 
     function setError(msg) {
       els.error.textContent = msg || '';
+      if (msg) {
+        els.error.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
     }
 
     function formatDate(iso) {
@@ -1277,7 +1288,21 @@
       return '📎';
     }
 
+    const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+    const MAX_ATTACHMENT_MB = MAX_ATTACHMENT_BYTES / (1024 * 1024);
+
+    function validateAttachmentFiles(fileList) {
+      for (const file of Array.from(fileList || [])) {
+        if (file.size > MAX_ATTACHMENT_BYTES) {
+          throw new Error(
+            `Cannot attach "${file.name}" (${formatBytes(file.size)}): file exceeds the ${MAX_ATTACHMENT_MB} MB limit.`
+          );
+        }
+      }
+    }
+
     async function uploadFilesToUrl(urlBase, fileList) {
+      validateAttachmentFiles(fileList);
       for (const file of Array.from(fileList)) {
         const res = await fetch(
           `${urlBase}?filename=${encodeURIComponent(file.name)}`,
@@ -1288,6 +1313,11 @@
           }
         );
         if (!res.ok) {
+          if (res.status === 413) {
+            throw new Error(
+              `Cannot attach "${file.name}": file exceeds the ${MAX_ATTACHMENT_MB} MB limit.`
+            );
+          }
           let message = res.statusText;
           try {
             const data = await res.json();
@@ -1934,7 +1964,8 @@
 
           const addLabel = document.createElement('label');
           addLabel.className = 'file-input-label';
-          addLabel.textContent = '+ Attach file';
+          addLabel.title = `Attach images or files (max ${MAX_ATTACHMENT_MB} MB each)`;
+          addLabel.textContent = `+ Attach file (max ${MAX_ATTACHMENT_MB} MB)`;
 
           const fileInput = document.createElement('input');
           fileInput.type = 'file';
@@ -1943,11 +1974,15 @@
           fileInput.addEventListener('change', async () => {
             if (!fileInput.files || fileInput.files.length === 0) return;
             try {
+              validateAttachmentFiles(fileInput.files);
               await uploadFilesForTask(task.id, fileInput.files);
+              setError('');
               state.expandedIds.add(task.id);
               await loadTasks();
             } catch (err) {
               setError(err.message);
+            } finally {
+              fileInput.value = '';
             }
           });
 
@@ -2044,13 +2079,25 @@
 
           const cFileLabel = document.createElement('label');
           cFileLabel.className = 'file-input-label';
-          cFileLabel.title = 'Attach images or files to comment';
+          cFileLabel.title = `Attach images or files to comment (max ${MAX_ATTACHMENT_MB} MB each)`;
           const cFileIcon = document.createElement('span');
           cFileIcon.textContent = '📎';
           const cFileInput = document.createElement('input');
           cFileInput.type = 'file';
           cFileInput.multiple = true;
-          cFileLabel.append(cFileIcon, cFileInput);
+          cFileInput.addEventListener('change', () => {
+            try {
+              validateAttachmentFiles(cFileInput.files);
+              setError('');
+            } catch (err) {
+              cFileInput.value = '';
+              setError(err.message);
+            }
+          });
+          const cFileHint = document.createElement('span');
+          cFileHint.className = 'file-limit-hint';
+          cFileHint.textContent = `(max ${MAX_ATTACHMENT_MB} MB)`;
+          cFileLabel.append(cFileIcon, cFileInput, cFileHint);
 
           cLeft.append(authorInput, cFileLabel);
 
@@ -2064,6 +2111,9 @@
           commentForm.addEventListener('submit', async (e) => {
             e.preventDefault();
             try {
+              if (cFileInput.files && cFileInput.files.length > 0) {
+                validateAttachmentFiles(cFileInput.files);
+              }
               const createdComment = await api(`/api/tasks/${task.id}/comments`, {
                 method: 'POST',
                 body: JSON.stringify({
@@ -2074,6 +2124,7 @@
               if (cFileInput.files && cFileInput.files.length > 0) {
                 await uploadFilesForComment(createdComment.id, cFileInput.files);
               }
+              setError('');
               state.commentDrafts.delete(task.id);
               state.expandedIds.add(task.id);
               await loadTasks();
@@ -2292,9 +2343,22 @@
       els.newTaskBtn.focus();
     });
 
+    els.newFiles.addEventListener('change', () => {
+      try {
+        validateAttachmentFiles(els.newFiles.files);
+        setError('');
+      } catch (err) {
+        els.newFiles.value = '';
+        setError(err.message);
+      }
+    });
+
     els.form.addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
+        if (els.newFiles.files && els.newFiles.files.length > 0) {
+          validateAttachmentFiles(els.newFiles.files);
+        }
         const payload = {
           title: els.title.value,
           description: els.desc.value,

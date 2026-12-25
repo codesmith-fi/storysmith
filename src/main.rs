@@ -27,9 +27,10 @@ enum Command {
     /// Run the MCP JSON-RPC 2.0 server over stdio.
     Mcp {
         /// Directory that files may be attached from (repeatable). Without any,
-        /// file attachments are disabled.
-        #[arg(long = "attach-dir", env = "TASKMANAGER_ATTACH_DIRS", value_delimiter = ':')]
-        attach_dirs: Vec<String>,
+        /// file attachments are disabled. Also reads TASKMANAGER_ATTACH_DIRS
+        /// (`:`-separated on Unix, `;`-separated on Windows).
+        #[arg(long = "attach-dir")]
+        attach_dirs: Vec<PathBuf>,
     },
     /// Start the built-in local Web UI.
     Ui {
@@ -39,9 +40,30 @@ enum Command {
     },
 }
 
+fn resolve_attach_dirs(cli_dirs: Vec<PathBuf>) -> Vec<PathBuf> {
+    if !cli_dirs.is_empty() {
+        return cli_dirs;
+    }
+    std::env::var_os("TASKMANAGER_ATTACH_DIRS")
+        .map(|raw| std::env::split_paths(&raw).collect())
+        .unwrap_or_default()
+}
+
 fn default_db_path() -> PathBuf {
-    if let Ok(home) = std::env::var("HOME") {
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("taskmanager")
+            .join("tasks.db");
+    }
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+        return PathBuf::from(local_app_data)
+            .join("taskmanager")
+            .join("tasks.db");
+    }
+    if let Some(user_profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+        return PathBuf::from(user_profile)
             .join(".local")
             .join("share")
             .join("taskmanager")
@@ -70,7 +92,7 @@ async fn main() {
                 env!("CARGO_PKG_VERSION"),
                 db_path.display()
             );
-            let (policy, warnings) = AttachPolicy::new(attach_dirs.into_iter().map(PathBuf::from));
+            let (policy, warnings) = AttachPolicy::new(resolve_attach_dirs(attach_dirs));
             for warning in warnings {
                 eprintln!("storysmith mcp: {warning}");
             }

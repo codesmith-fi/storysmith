@@ -85,7 +85,7 @@ impl AttachPolicy {
             ));
         }
 
-        let filename = path
+        let filename = real
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "attachment".to_string());

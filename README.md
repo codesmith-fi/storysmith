@@ -57,8 +57,8 @@ Or run the binary directly:
 ### Configuration
 
 - `--db <path>` or `TASKMANAGER_DB` env var — path to the SQLite database file.
-  - Defaults to `~/.local/share/taskmanager/tasks.db` (or `./tasks.db` if `HOME` is unset).
-- `--attach-dir <path>` (repeatable, `mcp` only) or `TASKMANAGER_ATTACH_DIRS` env var (`:`-separated) — directories the MCP tools may attach files from. **Without it, file attachments over MCP are disabled.** See [Security Notes](#security-notes).
+  - Defaults to `~/.local/share/taskmanager/tasks.db` on Linux/macOS, `%LOCALAPPDATA%\taskmanager\tasks.db` on Windows (or `./tasks.db` if unset).
+- `--attach-dir <path>` (repeatable, `mcp` only) or `TASKMANAGER_ATTACH_DIRS` env var (`:`-separated on Linux/macOS, `;`-separated on Windows) — directories the MCP tools may attach files from. **Without it, file attachments over MCP are disabled.** See [Security Notes](#security-notes).
 - `PORT` env var (for `start_local_webui.sh`) or `--port <port>` — Web UI port on `127.0.0.1` (default `3030`).
 
 ## MCP Setup
@@ -72,7 +72,7 @@ Build the binary first (`cargo build --release`). Every client runs the same std
 | `TASKMANAGER_DB` | Database file (optional, see [Configuration](#configuration)). Use the same file in every client to share tasks. |
 | `TASKMANAGER_ATTACH_DIRS` | Directories files may be attached from. **Attachments are disabled without it.** |
 
-In `TASKMANAGER_ATTACH_DIRS`, use absolute paths (`~` and `$HOME` are not expanded) and separate several directories with `:`. Directories that don't exist are ignored with a warning. Restart the client after changing the settings or rebuilding the binary.
+In `TASKMANAGER_ATTACH_DIRS`, use absolute paths (`~` and `$HOME` are not expanded) and separate several directories with `:` (`;` on Windows). Directories that don't exist are ignored with a warning. Restart the client after changing the settings or rebuilding the binary.
 
 ### Claude Code
 
@@ -198,7 +198,7 @@ All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed ke
 ### Attachments
 - `POST /api/tasks/{id}/attachments?filename=<name>` — upload raw binary body (max 25 MB) to a task.
 - `POST /api/comments/{id}/attachments?filename=<name>` — upload raw binary body (max 25 MB) to a comment.
-- `GET /api/attachments/{id}` — serve attachment inline with `Content-Type` and `X-Content-Type-Options: nosniff`.
+- `GET /api/attachments/{id}` — serve attachment with `Content-Type`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy`, and `Content-Disposition` (`inline` for safe media/text/PDF, `attachment` for HTML/SVG/XML/other types).
 - `DELETE /api/attachments/{id}` — delete an attachment.
 
 ## Security Notes
@@ -207,7 +207,7 @@ All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed ke
 - The Web UI binds strictly to `127.0.0.1` (localhost only).
 - Uploaded filenames are sanitized to strip path separators, quotes, and control characters.
 - Task descriptions and comments are rendered via a pure DOM-node Markdown parser with no `innerHTML`, ensuring raw HTML/scripts are always displayed as literal text and link schemes are restricted to `https://`, `http://`, `mailto:`, and relative `/` paths.
-- Attachment downloads include `X-Content-Type-Options: nosniff`.
+- Attachment downloads include `X-Content-Type-Options: nosniff` and a strict `Content-Security-Policy` (`default-src 'none'; sandbox`, or `default-src 'none'` for PDFs). Only safe media, plain text, and PDFs are served `inline`; active or unknown types (including HTML, SVG, and XML) are forced to `Content-Disposition: attachment` to prevent Stored XSS.
 
 ## Author
 
