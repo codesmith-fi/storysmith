@@ -202,8 +202,9 @@ fn call_create_task(db: &Database, policy: &AttachPolicy, args: &Value) -> Resul
 fn call_list_tasks(db: &Database, args: &Value) -> Result<String, String> {
     let completed = args.get("completed").and_then(Value::as_bool);
     let project = extract_project_ref(args);
+    let search = args.get("search").and_then(Value::as_str);
     let tasks = db
-        .list_tasks(completed, project.as_ref())
+        .list_tasks(completed, project.as_ref(), search)
         .map_err(|e| e.to_string())?;
     serde_json::to_string_pretty(&tasks).map_err(|e| e.to_string())
 }
@@ -459,12 +460,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "list_tasks",
-            "description": "List tasks, optionally filtered by completion state and/or project.",
+            "description": "List tasks, optionally filtered by completion state, project, and/or search term (matches title, description, or comments).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "completed": { "type": "boolean", "description": "Filter for completed (true) or open (false) tasks" },
-                    "project": { "type": ["string", "integer"], "description": "Filter by project name or ID" }
+                    "project": { "type": ["string", "integer"], "description": "Filter by project name or ID" },
+                    "search": { "type": "string", "description": "Case-insensitive search term matched against task title, description, and comments" }
                 }
             }
         },
@@ -773,7 +775,7 @@ mod tests {
         let secret = dir.path().join("secret.txt");
 
         assert!(failed("create_task", json!({"title": "t", "attachments": [ok, secret]})));
-        assert!(db.list_tasks(None, None).unwrap().is_empty());
+        assert!(db.list_tasks(None, None, None).unwrap().is_empty());
 
         assert!(!failed("create_task", json!({"title": "t", "attachments": [ok]})));
         assert!(failed("update_task", json!({"id": 1, "title": "new", "attachments": [secret]})));

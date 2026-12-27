@@ -449,6 +449,7 @@ impl Database {
         &self,
         completed: Option<bool>,
         project: Option<&ProjectRef>,
+        search: Option<&str>,
     ) -> Result<Vec<Task>, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
 
@@ -456,6 +457,11 @@ impl Database {
             Some(pref) => Some(resolve_project_conn(&conn, pref, false)?.id),
             None => None,
         };
+
+        let needle = search
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_lowercase);
 
         let mut conditions = Vec::new();
         let mut params_vec: Vec<SqlValue> = Vec::new();
@@ -493,8 +499,19 @@ impl Database {
         let mut tasks = Vec::new();
         for row in rows {
             let mut task = row?;
+            let comments = list_comments_conn(&conn, task.id)?;
+            if let Some(ref q) = needle {
+                let matches = task.title.to_lowercase().contains(q)
+                    || task.description.to_lowercase().contains(q)
+                    || comments.iter().any(|c| {
+                        c.body.to_lowercase().contains(q) || c.author.to_lowercase().contains(q)
+                    });
+                if !matches {
+                    continue;
+                }
+            }
+            task.comments = comments;
             task.attachments = list_attachments_conn(&conn, task.id)?;
-            task.comments = list_comments_conn(&conn, task.id)?;
             tasks.push(task);
         }
 
@@ -1333,7 +1350,7 @@ mod tests {
         }
 
         let all_titles: Vec<String> = db
-            .list_tasks(None, None)
+            .list_tasks(None, None, None)
             .unwrap()
             .into_iter()
             .map(|t| t.title)
@@ -1351,7 +1368,7 @@ mod tests {
         );
 
         let open_titles: Vec<String> = db
-            .list_tasks(Some(false), None)
+            .list_tasks(Some(false), None, None)
             .unwrap()
             .into_iter()
             .map(|t| t.title)
@@ -1359,7 +1376,7 @@ mod tests {
         assert_eq!(open_titles, vec!["Open newest", "Open middle", "Open oldest"]);
 
         let done_titles: Vec<String> = db
-            .list_tasks(Some(true), None)
+            .list_tasks(Some(true), None, None)
             .unwrap()
             .into_iter()
             .map(|t| t.title)
@@ -1384,7 +1401,7 @@ mod tests {
             .id
         };
         let order = || -> Vec<i64> {
-            db.list_tasks(Some(false), None)
+            db.list_tasks(Some(false), None, None)
                 .unwrap()
                 .into_iter()
                 .map(|t| t.id)
@@ -1497,7 +1514,7 @@ mod tests {
 
         let db = Database::open(&path).unwrap();
         assert_eq!(db.schema_version().unwrap(), 8);
-        let tasks = db.list_tasks(None, None).unwrap();
+        let tasks = db.list_tasks(None, None, None).unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "Legacy task");
         assert_eq!(tasks[0].project_name, DEFAULT_PROJECT_NAME);
@@ -1576,12 +1593,12 @@ mod tests {
         assert_eq!(t2.key, "TASK-2");
         assert_eq!(t2.project_name, "Storysmith Tasks");
 
-        let all = db.list_tasks(None, None).unwrap();
+        let all = db.list_tasks(None, None, None).unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].id, t2.id);
 
         let by_project = db
-            .list_tasks(None, Some(&ProjectRef::Name("storysmith tasks".into())))
+            .list_tasks(None, Some(&ProjectRef::Name("storysmith tasks".into())), None)
             .unwrap();
         assert_eq!(by_project.len(), 1);
         assert_eq!(by_project[0].id, t2.id);
@@ -1605,18 +1622,105 @@ mod tests {
         assert_eq!(updated.project_id, t2.project_id);
 
         let open_storysmith = db
-            .list_tasks(Some(false), Some(&ProjectRef::Id(t2.project_id)))
+            .list_tasks(Some(false), Some(&ProjectRef::Id(t2.project_id)), None)
             .unwrap();
         assert_eq!(open_storysmith.len(), 1);
         assert_eq!(open_storysmith[0].id, t2.id);
 
-        let completed = db.list_tasks(Some(true), None).unwrap();
+        let completed = db.list_tasks(Some(true), None, None).unwrap();
         assert_eq!(completed.len(), 1);
         assert_eq!(completed[0].id, t1.id);
 
         db.delete_task(t1.id).unwrap();
         assert!(matches!(db.get_task(t1.id), Err(DbError::NotFound(_))));
         assert!(matches!(db.delete_task(t1.id), Err(DbError::NotFound(_))));
+    }
+
+    #[test]
+    fn searches_tasks_by_title_description_and_comments_case_insensitively() {
+        let (_dir, db) = test_db();
+
+        let t_title = db
+            .create_task(CreateTaskInput {
+                title: "Ääkköset otsikossa".into(),
+                description: "Tavallinen kuvaus".into(),
+                project: Some(ProjectRef::Name("Alpha".into())),
+                project_id: None,
+            })
+            .unwrap();
+
+        let t_desc = db
+            .create_task(CreateTaskInput {
+                title: "Toinen tehtävä".into(),
+                description: "Sisältää HAKUSANA kuvauksessa".into(),
+                project: Some(ProjectRef::Name("Alpha".into())),
+                project_id: None,
+            })
+            .unwrap();
+
+        let t_comment = db
+            .create_task(CreateTaskInput {
+                title: "Kolmas tehtävä".into(),
+                description: String::new(),
+                project: Some(ProjectRef::Name("Beta".into())),
+                project_id: None,
+            })
+            .unwrap();
+        db.add_comment(
+            t_comment.id,
+            CreateCommentInput {
+                author: "Erno".into(),
+                body: "Kommentissa mainittu hakusana ja Öljy".into(),
+            },
+        )
+        .unwrap();
+
+        db.update_task(
+            t_desc.id,
+            UpdateTaskInput {
+                completed: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // Matches title with Unicode case-insensitivity (ä/Ä).
+        let by_title = db.list_tasks(None, None, Some("ääkköset")).unwrap();
+        assert_eq!(by_title.len(), 1);
+        assert_eq!(by_title[0].id, t_title.id);
+
+        // Matches description and comment body across projects.
+        let by_keyword: Vec<i64> = db
+            .list_tasks(None, None, Some("  hakusana  "))
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(by_keyword, vec![t_comment.id, t_desc.id]);
+
+        // Matches Unicode in comment body (ö/Ö).
+        let by_comment_unicode = db.list_tasks(None, None, Some("öljy")).unwrap();
+        assert_eq!(by_comment_unicode.len(), 1);
+        assert_eq!(by_comment_unicode[0].id, t_comment.id);
+
+        // Combines with completed and project filters.
+        let open_only = db.list_tasks(Some(false), None, Some("hakusana")).unwrap();
+        assert_eq!(open_only.len(), 1);
+        assert_eq!(open_only[0].id, t_comment.id);
+
+        let alpha_only = db
+            .list_tasks(None, Some(&ProjectRef::Name("Alpha".into())), Some("hakusana"))
+            .unwrap();
+        assert_eq!(alpha_only.len(), 1);
+        assert_eq!(alpha_only[0].id, t_desc.id);
+
+        // Blank search returns all tasks.
+        let blank = db.list_tasks(None, None, Some("   ")).unwrap();
+        assert_eq!(blank.len(), 3);
+
+        // Non-matching search returns empty.
+        let none = db.list_tasks(None, None, Some("ei-loydy")).unwrap();
+        assert!(none.is_empty());
     }
 
     #[test]

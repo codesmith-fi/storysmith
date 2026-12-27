@@ -22,6 +22,7 @@ const INDEX_HTML: &str = include_str!("ui.html");
 struct ListTasksQuery {
     completed: Option<bool>,
     project: Option<String>,
+    q: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -184,7 +185,7 @@ async fn list_tasks(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ProjectRef::from_query);
-    let tasks = db.list_tasks(query.completed, project_ref.as_ref())?;
+    let tasks = db.list_tasks(query.completed, project_ref.as_ref(), query.q.as_deref())?;
     Ok(Json(json!(tasks)))
 }
 
@@ -403,6 +404,62 @@ impl IntoResponse for ApiError {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn list_tasks_query_filters_by_search_term() {
+        let dir = tempdir().unwrap();
+        let db = Database::open(dir.path().join("tasks.db")).unwrap();
+
+        let t1 = db
+            .create_task(CreateTaskInput {
+                title: "Build search bar".into(),
+                description: String::new(),
+                project: None,
+                project_id: None,
+            })
+            .unwrap();
+        let t2 = db
+            .create_task(CreateTaskInput {
+                title: "Other task".into(),
+                description: String::new(),
+                project: None,
+                project_id: None,
+            })
+            .unwrap();
+        db.add_comment(
+            t2.id,
+            CreateCommentInput {
+                author: String::new(),
+                body: "Mentioned search in a comment".into(),
+            },
+        )
+        .unwrap();
+        db.create_task(CreateTaskInput {
+            title: "Unrelated".into(),
+            description: "Nothing here".into(),
+            project: None,
+            project_id: None,
+        })
+        .unwrap();
+
+        let Json(val) = list_tasks(
+            State(db),
+            Query(ListTasksQuery {
+                completed: None,
+                project: None,
+                q: Some("SEARCH".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        let ids: Vec<i64> = val
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(ids, vec![t2.id, t1.id]);
+    }
 
     #[tokio::test]
     async fn download_attachment_sets_safe_disposition_and_csp() {

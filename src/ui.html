@@ -332,7 +332,7 @@
       gap: 0.65rem;
     }
 
-    input[type="text"], textarea, select {
+    input[type="text"], input[type="search"], textarea, select {
       width: 100%;
       background: var(--bg);
       color: var(--text);
@@ -343,7 +343,7 @@
       font-size: 0.95rem;
     }
 
-    input[type="text"]:focus, textarea:focus, select:focus {
+    input[type="text"]:focus, input[type="search"]:focus, textarea:focus, select:focus {
       outline: none;
       border-color: var(--accent);
     }
@@ -415,7 +415,6 @@
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      justify-content: space-between;
       gap: 0.5rem;
       margin-bottom: 1rem;
     }
@@ -423,6 +422,23 @@
     .filters {
       display: flex;
       gap: 0.4rem;
+    }
+
+    .search-form {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      flex: 1 1 200px;
+      max-width: 320px;
+    }
+
+    .search-form input {
+      padding: 0.42rem 0.65rem;
+      font-size: 0.875rem;
+    }
+
+    #new-task-btn {
+      margin-left: auto;
     }
 
     .filters button.active {
@@ -1043,6 +1059,10 @@
         <button type="button" data-filter="open">Open</button>
         <button type="button" data-filter="completed">Completed</button>
       </nav>
+      <form id="search-form" class="search-form" role="search">
+        <input id="search-input" type="search" placeholder="Search tasks..." aria-label="Search tasks" />
+        <button type="submit">Find</button>
+      </form>
       <button id="new-task-btn" type="button" class="primary" aria-expanded="false" aria-controls="create-panel">New Task</button>
     </div>
 
@@ -1111,6 +1131,7 @@
             <li><strong>Attach files:</strong> images appear as thumbnails; other files show an icon and size (max 25 MB per file). Click any attachment to open it in a new tab.</li>
             <li><strong>Reply in a thread:</strong> click any task row to expand it, then add a comment/handover note with optional author name and file attachments.</li>
             <li><strong>Copy Markdown:</strong> in an expanded task, switch from <em>HTML</em> to <em>Markdown</em> to see the description and comments as written, each with a <em>Copy</em> button.</li>
+            <li><strong>Find tasks:</strong> enter a keyword next to <em>Completed</em> and click <em>Find</em> to filter by title, description, or comments.</li>
             <li><strong>Complete a task:</strong> click <em>Complete</em> (or tick its checkbox).</li>
             <li><strong>Re-open a completed task:</strong> click <em>Re-open</em> (or clear its checkbox) and write a comment stating the reason. The task is not reopened without one.</li>
           </ol>
@@ -1147,6 +1168,7 @@
     const state = {
       filter: 'all',
       projectId: null,
+      search: '',
       editingId: null,
       draggingId: null,
       expandedIds: new Set(),
@@ -1178,6 +1200,8 @@
       liveDot: document.getElementById('live-dot'),
       liveLabel: document.getElementById('live-label'),
       filters: Array.from(document.querySelectorAll('.filters button')),
+      searchForm: document.getElementById('search-form'),
+      searchInput: document.getElementById('search-input'),
       confirmDialog: document.getElementById('confirm-dialog'),
       confirmMessage: document.getElementById('confirm-message'),
       reopenDialog: document.getElementById('reopen-dialog'),
@@ -1701,6 +1725,7 @@
       if (state.filter === 'open') params.set('completed', 'false');
       if (state.filter === 'completed') params.set('completed', 'true');
       if (state.projectId !== null) params.set('project', String(state.projectId));
+      if (state.search) params.set('q', state.search);
       const qs = params.toString();
       try {
         state.tasks = await api('/api/tasks' + (qs ? '?' + qs : ''));
@@ -2291,7 +2316,9 @@
       if (count === 0) {
         const empty = document.createElement('div');
         empty.className = 'empty';
-        empty.textContent = 'No tasks in this view.';
+        empty.textContent = state.search
+          ? `No tasks matching "${state.search}".`
+          : 'No tasks in this view.';
         els.list.appendChild(empty);
         return;
       }
@@ -2395,6 +2422,21 @@
         loadTasks();
       });
     }
+
+    els.searchForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      state.search = els.searchInput.value.trim();
+      state.editingId = null;
+      loadTasks();
+    });
+
+    els.searchInput.addEventListener('search', () => {
+      if (els.searchInput.value === '' && state.search !== '') {
+        state.search = '';
+        state.editingId = null;
+        loadTasks();
+      }
+    });
 
     function isEditingOrReplying() {
       if (state.editingId !== null || state.draggingId !== null) return true;
