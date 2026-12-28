@@ -10,6 +10,7 @@ use thiserror::Error;
 use crate::model::{
     Attachment, Comment, CreateCommentInput, CreateProjectInput, CreateTaskInput, ModelError,
     Project, ProjectRef, ReopenTaskInput, Task, UpdateTaskInput, guess_mime_type,
+    parse_task_id,
 };
 #[cfg(test)]
 use crate::model::{Severity, TaskType};
@@ -568,6 +569,7 @@ impl Database {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_lowercase);
+        let wanted_id = needle.as_deref().and_then(|q| parse_task_id(q).ok());
 
         let mut conditions = Vec::new();
         let mut params_vec: Vec<SqlValue> = Vec::new();
@@ -607,7 +609,8 @@ impl Database {
             let mut task = row?;
             let comments = list_comments_conn(&conn, task.id)?;
             if let Some(ref q) = needle {
-                let matches = task.title.to_lowercase().contains(q)
+                let matches = wanted_id == Some(task.id)
+                    || task.title.to_lowercase().contains(q)
                     || task.description.to_lowercase().contains(q)
                     || task.created_by.to_lowercase().contains(q)
                     || comments.iter().any(|c| {
@@ -1962,6 +1965,35 @@ mod tests {
         db.delete_task(t1.id).unwrap();
         assert!(matches!(db.get_task(t1.id), Err(DbError::NotFound(_))));
         assert!(matches!(db.delete_task(t1.id), Err(DbError::NotFound(_))));
+    }
+
+    #[test]
+    fn search_finds_a_task_by_its_number_or_key() {
+        let (_dir, db) = test_db();
+        for _ in 0..12 {
+            db.create_task(CreateTaskInput {
+                author: String::new(),
+                task_type: None,
+                severity: None,
+                title: "plain".into(),
+                description: String::new(),
+                project: None,
+                project_id: None,
+            })
+            .unwrap();
+        }
+        let found = |q: &str| -> Vec<i64> {
+            db.list_tasks(None, None, Some(q))
+                .unwrap()
+                .into_iter()
+                .map(|t| t.id)
+                .collect()
+        };
+        // Exactly that task, so TASK-1 does not also bring up TASK-10 to TASK-12.
+        assert_eq!(found("1"), vec![1]);
+        assert_eq!(found("TASK-1"), vec![1]);
+        assert_eq!(found(" task-12 "), vec![12]);
+        assert!(found("TASK-99").is_empty());
     }
 
     #[test]

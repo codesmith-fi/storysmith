@@ -475,13 +475,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "list_tasks",
-            "description": "List tasks, optionally filtered by completion state, project, and/or search term (matches title, description, or comments).",
+            "description": "List tasks, optionally filtered by completion state, project, and/or search term (matches title, description, comments, or the task number).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "completed": { "type": "boolean", "description": "Filter for completed (true) or open (false) tasks" },
                     "project": { "type": ["string", "integer"], "description": "Filter by project name or ID" },
-                    "search": { "type": "string", "description": "Case-insensitive search term matched against task title, description, and comments" }
+                    "search": { "type": "string", "description": "Case-insensitive search term matched against task title, description, and comments. A number or key ('42', 'TASK-42') also finds that task" }
                 }
             }
         },

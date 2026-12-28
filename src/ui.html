@@ -459,12 +459,18 @@
       display: flex;
       align-items: center;
       gap: 0.4rem;
-      flex: 1 1 200px;
+      flex: 1 1 140px;
       max-width: 320px;
     }
 
     .search-form input {
       padding: 0.42rem 0.65rem;
+      font-size: 0.875rem;
+    }
+
+    .toolbar select.filter-select {
+      width: auto;
+      padding: 0.42rem 0.35rem;
       font-size: 0.875rem;
     }
 
@@ -1148,6 +1154,18 @@
       <form id="search-form" class="search-form" role="search">
         <input id="search-input" type="search" placeholder="Search tasks..." aria-label="Search tasks" />
       </form>
+      <select id="filter-type" class="filter-select" aria-label="Filter by type">
+        <option value="">All types</option>
+        <option value="TASK">TASK</option>
+        <option value="BUG">BUG</option>
+      </select>
+      <select id="filter-severity" class="filter-select" aria-label="Filter by severity">
+        <option value="">All severities</option>
+        <option value="SHOWSTOPPER">SHOWSTOPPER</option>
+        <option value="HIGH">HIGH</option>
+        <option value="MED">MED</option>
+        <option value="LOW">LOW</option>
+      </select>
       <button id="new-task-btn" type="button" class="primary" aria-expanded="false" aria-controls="create-panel">New Task</button>
     </div>
 
@@ -1246,7 +1264,7 @@
           <h3>Prioritizing</h3>
           <ol class="guide-steps">
             <li><strong>Order:</strong> drag an open task by its <code>⠿</code> handle to move it up or down. New and re-opened tasks start at the top, and MCP agents get open tasks in the same order.</li>
-            <li><strong>Filtered views:</strong> reordering within a project or search only swaps the places of the tasks shown.</li>
+            <li><strong>Filtered views:</strong> reordering within a project, search or filter only swaps the places of the tasks shown.</li>
             <li><strong>Severity:</strong> <code>LOW</code>, <code>MED</code>, <code>HIGH</code> or <code>SHOWSTOPPER</code>. <code>HIGH</code> cards are tinted yellow, <code>LOW</code> and <code>MED</code> green, and <code>SHOWSTOPPER</code> has a red left edge. Severity does not change the order by itself.</li>
             <li><strong>Type:</strong> <code>TASK</code> or <code>BUG</code>.</li>
           </ol>
@@ -1255,8 +1273,8 @@
         <section class="guide-section">
           <h3>Finding, comments and files</h3>
           <ol class="guide-steps">
-            <li><strong>Filter:</strong> <em>All</em>, <em>Open</em> and <em>Completed</em> combine with the chosen project and the search.</li>
-            <li><strong>Search:</strong> results update as you type, matching title, description, author and comments. <code>Esc</code> clears the field.</li>
+            <li><strong>Filter:</strong> <em>All</em>, <em>Open</em> and <em>Completed</em>, the type and severity menus, the chosen project and the search all combine.</li>
+            <li><strong>Search:</strong> results update as you type, matching title, description, author and comments. A task number finds that task, as <code>42</code> or <code>TASK-42</code>. <code>Esc</code> clears the field.</li>
             <li><strong>Comments:</strong> click a task row to expand it, then add a comment or handover note, with files if needed.</li>
             <li><strong>Files:</strong> use <em>+ Attach file</em> in an expanded task (max 25 MB per file). Images show as thumbnails; click any file to open it.</li>
             <li><strong>Removing:</strong> the <code>×</code> on a comment or file deletes it at once, without asking.</li>
@@ -1345,6 +1363,8 @@
       filters: Array.from(document.querySelectorAll('.filters button')),
       searchForm: document.getElementById('search-form'),
       searchInput: document.getElementById('search-input'),
+      typeFilter: document.getElementById('filter-type'),
+      severityFilter: document.getElementById('filter-severity'),
       confirmDialog: document.getElementById('confirm-dialog'),
       confirmMessage: document.getElementById('confirm-message'),
       reopenDialog: document.getElementById('reopen-dialog'),
@@ -1882,7 +1902,10 @@
         const tasks = await api('/api/tasks' + (qs ? '?' + qs : ''));
         // A slower, older request must not overwrite newer results.
         if (load !== latestLoad) return;
-        state.tasks = tasks;
+        // Filtered here, so that counts and drag-and-drop see only the shown tasks.
+        const type = els.typeFilter.value;
+        const severity = els.severityFilter.value;
+        state.tasks = tasks.filter(t => (!type || t.type === type) && (!severity || t.severity === severity));
         setError('');
         renderTasks();
       } catch (err) {
@@ -2523,6 +2546,9 @@
         empty.textContent = state.search
           ? `No tasks matching "${state.search}".`
           : 'No tasks in this view.';
+        if (els.typeFilter.value || els.severityFilter.value) {
+          empty.textContent = 'No tasks match the type and severity filters.';
+        }
         els.list.appendChild(empty);
         return;
       }
@@ -2643,6 +2669,13 @@
         for (const other of els.filters) {
           other.classList.toggle('active', other === btn);
         }
+        loadTasks();
+      });
+    }
+
+    for (const select of [els.typeFilter, els.severityFilter]) {
+      select.addEventListener('change', () => {
+        state.editingId = null;
         loadTasks();
       });
     }
