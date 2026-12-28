@@ -17,6 +17,8 @@ use crate::model::{
 };
 
 const INDEX_HTML: &str = include_str!("ui.html");
+/// A cropped, downscaled copy of `assets/storysmith_logo-1920.png`.
+const LOGO_PNG: &[u8] = include_bytes!("logo.png");
 
 #[derive(Deserialize)]
 struct ListTasksQuery {
@@ -38,6 +40,7 @@ struct UploadAttachmentQuery {
 fn build_router(db: Database, port: u16) -> Router {
     Router::new()
         .route("/", get(index))
+        .route("/logo.png", get(logo))
         .route("/api/revision", get(get_revision))
         .route("/api/projects", get(list_projects).post(create_project))
         .route("/api/projects/{id}", delete(delete_project))
@@ -147,6 +150,10 @@ async fn require_local_origin(State(port): State<u16>, req: Request, next: Next)
 
 async fn index() -> Html<&'static str> {
     Html(INDEX_HTML)
+}
+
+async fn logo() -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "image/png")], LOGO_PNG)
 }
 
 async fn get_revision(State(db): State<Database>) -> Result<Json<serde_json::Value>, ApiError> {
