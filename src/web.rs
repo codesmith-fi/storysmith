@@ -412,6 +412,7 @@ mod tests {
 
         let t1 = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "Build search bar".into(),
@@ -422,6 +423,7 @@ mod tests {
             .unwrap();
         let t2 = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "Other task".into(),
@@ -439,6 +441,7 @@ mod tests {
         )
         .unwrap();
         db.create_task(CreateTaskInput {
+            author: String::new(),
             task_type: None,
             severity: None,
             title: "Unrelated".into(),
@@ -473,6 +476,7 @@ mod tests {
         let db = Database::open(dir.path().join("tasks.db")).unwrap();
         let task = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "XSS test".into(),

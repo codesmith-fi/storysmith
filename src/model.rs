@@ -192,6 +192,8 @@ pub struct Task {
     pub project_name: String,
     pub title: String,
     pub description: String,
+    #[serde(default)]
+    pub created_by: String,
     #[serde(rename = "type")]
     pub task_type: TaskType,
     pub severity: Severity,
@@ -212,6 +214,9 @@ impl Task {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateTaskInput {
+    /// Who creates the task. Optional, like a comment's author.
+    #[serde(default, alias = "created_by")]
+    pub author: String,
     pub title: String,
     #[serde(default)]
     pub description: String,
@@ -344,6 +349,7 @@ mod tests {
     #[test]
     fn validates_title_and_project_name() {
         let empty = CreateTaskInput {
+            author: String::new(),
             task_type: None,
             severity: None,
             title: "   ".into(),
@@ -354,6 +360,7 @@ mod tests {
         assert!(matches!(empty.validate(), Err(ModelError::EmptyTitle)));
 
         let valid = CreateTaskInput {
+            author: String::new(),
             task_type: None,
             severity: None,
             title: "  Buy milk  ".into(),

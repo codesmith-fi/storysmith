@@ -456,6 +456,7 @@ fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "title": { "type": "string", "description": "Short task title" },
+                    "author": { "type": "string", "description": "Your name, stored as the task's creator (e.g. 'Antigravity', 'Codex', 'Erno')" },
                     "description": { "type": "string", "description": "Optional task details" },
                     "type": { "type": "string", "enum": ["BUG", "TASK"], "description": "Optional task type (default TASK)" },
                     "severity": { "type": "string", "enum": ["LOW", "MED", "HIGH", "SHOWSTOPPER"], "description": "Optional severity (default MED)" },
@@ -786,6 +787,10 @@ mod tests {
         let (is_err, text) = call("create_task", json!({"title": "t"}));
         assert!(!is_err);
         assert_eq!(parsed(&text)["type"], "TASK");
+        assert_eq!(parsed(&text)["created_by"], "");
+        let (_, by) = call("create_task", json!({"title": "by", "author": "Claude"}));
+        assert_eq!(parsed(&by)["created_by"], "Claude");
+        call("delete_task", json!({"id": parsed(&by)["id"]}));
         assert_eq!(parsed(&text)["severity"], "MED");
 
         let (is_err, text) =
