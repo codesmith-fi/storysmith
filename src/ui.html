@@ -636,6 +636,17 @@
       background: rgba(248, 113, 113, 0.12);
     }
 
+    .api-badge {
+      display: inline-block;
+      margin-left: 0.3rem;
+      border: 1px solid var(--done);
+      border-radius: 4px;
+      padding: 0 0.3rem;
+      color: var(--done);
+      font-size: 0.65rem;
+      font-weight: 600;
+    }
+
     .completed-at {
       color: var(--done);
       font-size: 0.76rem;
@@ -1866,6 +1877,14 @@
       }
     }
 
+    function apiBadge(title) {
+      const badge = document.createElement('span');
+      badge.className = 'api-badge';
+      badge.title = title;
+      badge.textContent = 'API';
+      return badge;
+    }
+
     function renderTaskCard(task) {
       const card = document.createElement('article');
       card.className = 'task' + (task.completed ? ' completed' : '');
@@ -2013,6 +2032,8 @@
         const info = document.createElement('span');
         const creator = task.created_by ? ` · by ${task.created_by}` : '';
         info.textContent = `${task.key} · ${formatDate(task.created_at)}${creator}`;
+        if (task.created_via_api) info.append(apiBadge('Created through the API'));
+        if (task.edited_via_api) info.append(' · edited', apiBadge('Latest edit came through the API'));
 
         const typeBadge = document.createElement('span');
         typeBadge.className = `type-badge ${task.type.toLowerCase()}`;
@@ -2130,10 +2151,11 @@
                 const authorEl = document.createElement('span');
                 authorEl.className = 'comment-author';
                 authorEl.textContent = cmt.author;
-                left.append(authorEl, ` · ${formatDate(cmt.created_at)}`);
-              } else {
-                left.textContent = formatDate(cmt.created_at);
+                left.append(authorEl);
               }
+              if (cmt.via_api) left.append(apiBadge('Written through the API'));
+              const separator = left.hasChildNodes() ? ' · ' : '';
+              left.append(`${separator}${formatDate(cmt.created_at)}`);
 
               const delCmt = document.createElement('button');
               delCmt.type = 'button';
