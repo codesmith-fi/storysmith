@@ -38,7 +38,7 @@
 
     header {
       display: flex;
-      align-items: baseline;
+      align-items: center;
       justify-content: space-between;
       margin-bottom: 1.25rem;
       gap: 1rem;
@@ -46,9 +46,17 @@
 
     h1 {
       margin: 0;
+      min-width: 0;
       font-size: 1.5rem;
       font-weight: 600;
       letter-spacing: -0.02em;
+    }
+
+    .logo {
+      display: block;
+      width: 440px;
+      max-width: 100%;
+      height: auto;
     }
 
     .count {
@@ -1118,7 +1126,7 @@
 <body>
   <div class="container">
     <header>
-      <h1>Storysmith Tasks</h1>
+      <h1><img class="logo" src="/logo.png" alt="Storysmith Tasks" width="960" height="188" /></h1>
       <div class="header-right">
         <div class="header-status">
           <span class="live-indicator" title="Auto-refresh enabled">
