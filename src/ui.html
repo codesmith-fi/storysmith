@@ -699,6 +699,13 @@
 
     .toast:empty { display: none; }
 
+    .credits {
+      margin-top: 2rem;
+      text-align: center;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
     .completed-at {
       color: var(--done);
       font-size: 0.76rem;
@@ -1221,6 +1228,8 @@
     <div id="error" class="error" role="alert"></div>
 
     <main id="task-list" class="task-list"></main>
+
+    <footer class="credits">Designed by Erno Pakarinen, Implemented by Claude and Antigravity</footer>
   </div>
 
   <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-message">
