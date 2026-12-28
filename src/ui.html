@@ -682,6 +682,23 @@
       color: var(--muted);
     }
 
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 1.5rem;
+      transform: translateX(-50%);
+      background: var(--panel);
+      border: 1px solid var(--done);
+      border-radius: 8px;
+      padding: 0.5rem 0.9rem;
+      font-size: 0.85rem;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 20;
+    }
+
+    .toast:empty { display: none; }
+
     .completed-at {
       color: var(--done);
       font-size: 0.76rem;
@@ -1216,6 +1233,8 @@
     </form>
   </dialog>
 
+  <div id="toast" class="toast" role="status"></div>
+
   <dialog id="project-dialog" class="confirm-dialog" aria-labelledby="project-message">
     <form id="new-project-form">
       <p id="project-message">New project</p>
@@ -1278,6 +1297,7 @@
             <li><strong>Comments:</strong> click a task row to expand it, then add a comment or handover note, with files if needed.</li>
             <li><strong>Files:</strong> use <em>+ Attach file</em> in an expanded task (max 25 MB per file). Images show as thumbnails; click any file to open it.</li>
             <li><strong>Removing:</strong> the <code>×</code> on a comment or file deletes it at once, without asking.</li>
+            <li><strong>Copy a task reference:</strong> clicking a title opens or closes the card and also copies <code>TASK-n Title</code>. Selecting text in a title copies nothing.</li>
             <li><strong>Copy Markdown:</strong> switch an expanded task from <em>HTML</em> to <em>Markdown</em> to see the description and comments as written, each with a <em>Copy</em> button.</li>
           </ol>
         </section>
@@ -1342,6 +1362,7 @@
       newProjectName: document.getElementById('new-project-name'),
       newProjectBtn: document.getElementById('new-project-btn'),
       projectDialog: document.getElementById('project-dialog'),
+      toast: document.getElementById('toast'),
       projectError: document.getElementById('project-error'),
       projectCancel: document.getElementById('project-cancel'),
       newTaskBtn: document.getElementById('new-task-btn'),
@@ -1986,6 +2007,25 @@
       return badge;
     }
 
+    // Clicking a title also copies "TASK-n Title". The click goes on to open or close the card.
+    async function copyTaskReference(task) {
+      try {
+        await navigator.clipboard.writeText(`${task.key} ${task.title}`);
+      } catch {
+        setError('Copying to the clipboard failed.');
+        return;
+      }
+      showToast('Headline copied to clipboard');
+    }
+
+    let toastTimer = null;
+
+    function showToast(message) {
+      els.toast.textContent = message;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { els.toast.textContent = ''; }, 2000);
+    }
+
     function renderTaskCard(task) {
       const card = document.createElement('article');
       card.className = 'task' + (task.completed ? ' completed' : '');
@@ -2121,6 +2161,14 @@
         const title = document.createElement('div');
         title.className = 'task-title';
         title.textContent = task.title;
+        title.addEventListener('click', (e) => {
+          // Selected text is left alone: re-rendering the card would drop the selection.
+          if (!window.getSelection().isCollapsed) {
+            e.stopPropagation();
+            return;
+          }
+          copyTaskReference(task);
+        });
         titleRow.appendChild(title);
 
         const meta = document.createElement('div');
