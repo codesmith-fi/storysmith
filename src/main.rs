@@ -1,4 +1,5 @@
 mod attach;
+mod content;
 mod db;
 mod mcp;
 mod model;

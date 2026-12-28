@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::attach::{AttachPolicy, LoadedFile};
+use crate::content::attachment_content;
 use crate::db::{Database, DbError};
 use crate::model::{
     CreateCommentInput, CreateProjectInput, CreateTaskInput, ProjectRef, ReopenTaskInput,
@@ -122,7 +123,11 @@ fn handle_tool_call(
         .cloned()
         .unwrap_or_else(|| json!({}));
 
-    let result = match name {
+    let text_result = match name {
+        "get_attachment" => {
+            return tool_response(req_id, name, call_get_attachment(db, &args));
+        }
+        "add_attachment" => call_add_attachment(db, policy, &args),
         "create_project" => call_create_project(db, &args),
         "list_projects" => call_list_projects(db),
         "delete_project" => call_delete_project(db, &args),
@@ -140,28 +145,22 @@ fn handle_tool_call(
         }
     };
 
-    match result {
-        Ok(text) => {
+    let content = text_result.map(|text| vec![json!({ "type": "text", "text": text })]);
+    tool_response(req_id, name, content)
+}
+
+fn tool_response(req_id: Value, name: &str, result: Result<Vec<Value>, String>) -> Value {
+    let (content, is_error) = match result {
+        Ok(content) => {
             log_stderr(&format!("<- id={req_id} {name} ok"));
-            json_rpc_result(
-                req_id,
-                json!({
-                    "content": [{ "type": "text", "text": text }],
-                    "isError": false
-                }),
-            )
+            (content, false)
         }
         Err(err_text) => {
             log_stderr(&format!("<- id={req_id} {name} error: {err_text}"));
-            json_rpc_result(
-                req_id,
-                json!({
-                    "content": [{ "type": "text", "text": err_text }],
-                    "isError": true
-                }),
-            )
+            (vec![json!({ "type": "text", "text": err_text })], true)
         }
-    }
+    };
+    json_rpc_result(req_id, json!({ "content": content, "isError": is_error }))
 }
 
 fn call_create_project(db: &Database, args: &Value) -> Result<String, String> {
@@ -263,19 +262,7 @@ fn call_delete_task(db: &Database, args: &Value) -> Result<String, String> {
 }
 
 fn call_delete_attachment(db: &Database, args: &Value) -> Result<String, String> {
-    let att_id = match args.get("attachment_id") {
-        Some(Value::Number(n)) => n
-            .as_i64()
-            .filter(|&id| id > 0)
-            .ok_or_else(|| format!("Invalid attachment_id: {n}"))?,
-        Some(Value::String(s)) => s
-            .trim()
-            .parse::<i64>()
-            .ok()
-            .filter(|&id| id > 0)
-            .ok_or_else(|| format!("Invalid attachment_id: {s}"))?,
-        _ => return Err("Missing required parameter 'attachment_id'".to_string()),
-    };
+    let att_id = required_positive(args, "attachment_id")?;
     if let Some(task_id) = db.delete_attachment(att_id).map_err(|e| e.to_string())? {
         db.mark_edited(task_id).map_err(|e| e.to_string())?;
     }
@@ -313,21 +300,64 @@ fn call_add_comment(db: &Database, policy: &AttachPolicy, args: &Value) -> Resul
 }
 
 fn call_delete_comment(db: &Database, args: &Value) -> Result<String, String> {
-    let comment_id = match args.get("comment_id") {
-        Some(Value::Number(n)) => n
-            .as_i64()
-            .filter(|&id| id > 0)
-            .ok_or_else(|| format!("Invalid comment_id: {n}"))?,
-        Some(Value::String(s)) => s
-            .trim()
-            .parse::<i64>()
-            .ok()
-            .filter(|&id| id > 0)
-            .ok_or_else(|| format!("Invalid comment_id: {s}"))?,
-        _ => return Err("Missing required parameter 'comment_id'".to_string()),
-    };
+    let comment_id = required_positive(args, "comment_id")?;
     db.delete_comment(comment_id).map_err(|e| e.to_string())?;
     Ok(format!("Deleted comment {comment_id}"))
+}
+
+fn call_get_attachment(db: &Database, args: &Value) -> Result<Vec<Value>, String> {
+    let att_id = required_positive(args, "attachment_id")?;
+    let max_width = match args.get("max_width") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(
+            u32::try_from(required_positive(args, "max_width")?).unwrap_or(u32::MAX),
+        ),
+    };
+    let (att, data) = db.get_attachment_data(att_id).map_err(|e| e.to_string())?;
+    attachment_content(&att, &data, max_width)
+}
+
+fn call_add_attachment(db: &Database, policy: &AttachPolicy, args: &Value) -> Result<String, String> {
+    let has = |name: &str| args.get(name).is_some_and(|v| !v.is_null());
+    if has("id") == has("comment_id") {
+        return Err("Give exactly one of 'id' (task) or 'comment_id'".to_string());
+    }
+    let files = load_attachments(policy, args)?;
+    if files.is_empty() {
+        return Err("Missing required parameter 'attachments'".to_string());
+    }
+
+    let mut added = Vec::with_capacity(files.len());
+    if has("comment_id") {
+        let comment_id = required_positive(args, "comment_id")?;
+        for file in files {
+            let att = db
+                .add_comment_attachment(comment_id, &file.filename, None, &file.data)
+                .map_err(|e| format!("Failed to attach '{}': {e}", file.filename))?;
+            added.push(att);
+        }
+    } else {
+        let task_id = extract_id(args)?;
+        for file in files {
+            let att = db
+                .add_attachment(task_id, &file.filename, None, &file.data)
+                .map_err(|e| format!("Failed to attach '{}': {e}", file.filename))?;
+            added.push(att);
+        }
+        db.mark_edited(task_id).map_err(|e| e.to_string())?;
+    }
+    serde_json::to_string_pretty(&added).map_err(|e| e.to_string())
+}
+
+fn required_positive(args: &Value, name: &str) -> Result<i64, String> {
+    let parsed = match args.get(name) {
+        Some(Value::Number(n)) => n.as_i64(),
+        Some(Value::String(s)) => s.trim().parse::<i64>().ok(),
+        _ => return Err(format!("Missing required parameter '{name}'")),
+    };
+    parsed
+        .filter(|&n| n > 0)
+        .ok_or_else(|| format!("Invalid {name}: {}", args[name]))
 }
 
 fn load_attachments(policy: &AttachPolicy, args: &Value) -> Result<Vec<LoadedFile>, String> {
@@ -543,6 +573,35 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "get_attachment",
+            "description": "Read a task or comment attachment by its numeric attachment_id (listed by get_task). PNG, JPEG, GIF and WebP images are returned as viewable images, text files as text, and other files as base64 data with their MIME type.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "attachment_id": { "type": "integer", "description": "Attachment ID to read" },
+                    "max_width": { "type": "integer", "description": "Optional: scale an image down to at most this many pixels wide to save tokens" }
+                },
+                "required": ["attachment_id"]
+            }
+        },
+        {
+            "name": "add_attachment",
+            "description": "Attach local files to an existing task (id) or comment (comment_id). Give exactly one of the two.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": ["string", "integer"], "description": "Task ID (e.g. 22 or 'TASK-22')" },
+                    "comment_id": { "type": "integer", "description": "Comment ID to attach to" },
+                    "attachments": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Local file paths to attach (max 25 MB each). Only non-hidden files inside the directories the user has allowed are accepted."
+                    }
+                },
+                "required": ["attachments"]
+            }
+        },
+        {
             "name": "delete_attachment",
             "description": "Delete an attachment by its numeric attachment_id.",
             "inputSchema": {
@@ -620,7 +679,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 12);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 14);
 
         let proj = handle_message(
             &db,
@@ -837,5 +896,77 @@ mod tests {
         assert_eq!(task.title, "t");
         assert_eq!(task.attachments.len(), 1);
         assert!(task.comments.is_empty());
+    }
+
+    #[test]
+    fn adds_attachments_and_reads_them_back_by_kind() {
+        let dir = tempdir().unwrap();
+        let db = Database::open(dir.path().join("tasks.db")).unwrap();
+        let (policy, _) = AttachPolicy::new([dir.path().to_path_buf()]);
+        let call = |name: &str, arguments: Value| {
+            let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                             "params": {"name": name, "arguments": arguments}});
+            handle_message(&db, &policy, msg).unwrap()["result"].clone()
+        };
+        let path = |name: &str| dir.path().join(name);
+
+        image::RgbImage::new(40, 20).save(path("shot.png")).unwrap();
+        std::fs::write(path("notes.md"), "# hello").unwrap();
+        std::fs::write(path("blob.bin"), [0u8, 159, 146, 150]).unwrap();
+
+        call("create_task", json!({"title": "t"}));
+        let comment = call("add_comment", json!({"id": 1, "body": "b"}));
+        let comment: Value =
+            serde_json::from_str(comment["content"][0]["text"].as_str().unwrap()).unwrap();
+
+        let added = call(
+            "add_attachment",
+            json!({"comment_id": comment["id"], "attachments": [path("shot.png")]}),
+        );
+        assert_eq!(added["isError"], false);
+        call(
+            "add_attachment",
+            json!({"id": "TASK-1", "attachments": [path("notes.md"), path("blob.bin")]}),
+        );
+        let task = db.get_task(1).unwrap();
+        assert_eq!(task.comments[0].attachments.len(), 1);
+        assert_eq!(task.attachments.len(), 2);
+
+        let body = |id: i64, max_width: Option<u32>| {
+            let result = call("get_attachment", json!({"attachment_id": id, "max_width": max_width}));
+            assert_eq!(result["isError"], false);
+            result["content"][1].clone()
+        };
+        let width = |block: &Value| {
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            let bytes = STANDARD.decode(block["data"].as_str().unwrap()).unwrap();
+            let img = image::load_from_memory(&bytes).unwrap();
+            (img.width(), img.height())
+        };
+        let full = body(1, None);
+        assert_eq!(full["type"], "image");
+        assert_eq!(full["mimeType"], "image/png");
+        assert_eq!(width(&full), (40, 20));
+        assert_eq!(width(&body(1, Some(10))), (10, 5));
+        assert_eq!(width(&body(1, Some(400))), (40, 20));
+        assert_eq!(body(2, None)["text"], "# hello");
+        assert_eq!(body(3, None)["type"], "resource");
+        assert_eq!(body(3, None)["resource"]["blob"], "AJ+Slg==");
+
+        for bad in [
+            json!({"attachment_id": 99}),
+            json!({"attachment_id": 1, "max_width": 0}),
+            json!({}),
+        ] {
+            assert_eq!(call("get_attachment", bad)["isError"], true);
+        }
+        for bad in [
+            json!({"attachments": [path("notes.md")]}),
+            json!({"id": 1, "comment_id": 1, "attachments": [path("notes.md")]}),
+            json!({"id": 1}),
+            json!({"comment_id": 99, "attachments": [path("notes.md")]}),
+        ] {
+            assert_eq!(call("add_attachment", bad)["isError"], true);
+        }
     }
 }

@@ -167,6 +167,8 @@ All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed ke
 | Tool | Parameters | Description |
 | --- | --- | --- |
 | `add_comment` | `id` *(string \| integer, required)*<br>`body` *(string, required)*<br>`author?` *(string)*<br>`attachments?` *(string[])* | Append a Markdown comment or handover note to a task thread, optionally attaching local files. |
+| `get_attachment` | `attachment_id` *(integer, required)*<br>`max_width?` *(integer)* | Read a task or comment attachment. PNG, JPEG, GIF and WebP are returned as images (`max_width` scales them down to save tokens), text files as text, and other files as base64 data with their MIME type. |
+| `add_attachment` | `attachments` *(string[], required)*<br>`id?` *(string \| integer)*<br>`comment_id?` *(integer)* | Attach local files to an existing task or comment; give exactly one of `id` or `comment_id`. |
 | `delete_comment` | `comment_id` *(integer, required)* | Delete a comment and cascade-delete its attachments. |
 | `delete_attachment` | `attachment_id` *(integer, required)* | Delete a task or comment attachment by ID. |
 
