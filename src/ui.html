@@ -622,6 +622,14 @@
       margin-top: 0.2rem;
     }
 
+    /* Date, creator and counts move together, so a count never gets a row of its own. */
+    .meta-tail {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+    }
+
     .project-badge {
       display: inline-block;
       background: var(--badge-bg);
@@ -1387,6 +1395,12 @@
       return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
     }
 
+    // For the card's metadata row, where seconds would only take up room.
+    function formatShortDate(iso) {
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? iso : d.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+    }
+
     function formatBytes(bytes) {
       if (bytes < 1024) return `${bytes} B`;
       if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -2050,7 +2064,7 @@
 
         const info = document.createElement('span');
         const creator = task.created_by ? ` · by ${task.created_by}` : '';
-        info.textContent = `${task.key} · ${formatDate(task.created_at)}${creator}`;
+        info.textContent = `${task.key} · ${formatShortDate(task.created_at)}${creator}`;
         if (task.created_via_api) {
           info.append(apiBadge('Created through the API'));
         } else if (!task.created_by) {
@@ -2071,26 +2085,29 @@
         severityBadge.title = 'Severity';
         severityBadge.textContent = task.severity;
 
-        meta.append(badge, typeBadge, severityBadge, info);
+        const tail = document.createElement('span');
+        tail.className = 'meta-tail';
+        tail.append(info);
+        meta.append(badge, typeBadge, severityBadge, tail);
 
         if (hasAttachments) {
           const attCount = document.createElement('span');
           attCount.className = 'att-count';
           attCount.textContent = `· 📎 ${attachments.length}`;
-          meta.append(attCount);
+          tail.append(attCount);
         }
 
         if (hasComments) {
           const cmtCount = document.createElement('span');
           cmtCount.className = 'att-count';
           cmtCount.textContent = `· 💬 ${comments.length}`;
-          meta.append(cmtCount);
+          tail.append(cmtCount);
         }
 
         if (task.completed && task.completed_at) {
           const doneInfo = document.createElement('span');
           doneInfo.className = 'completed-at';
-          doneInfo.textContent = `· Completed ${formatDate(task.completed_at)}`;
+          doneInfo.textContent = `· Completed ${formatShortDate(task.completed_at)}`;
           meta.append(doneInfo);
         }
 
