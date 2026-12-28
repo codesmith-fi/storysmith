@@ -155,7 +155,7 @@ All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed ke
 
 | Tool | Parameters | Description |
 | --- | --- | --- |
-| `create_task` | `title` *(string, required)*<br>`description?` *(string)*<br>`type?` *(`BUG` \| `TASK`)*<br>`severity?` *(`LOW` \| `MED` \| `HIGH` \| `SHOWSTOPPER`)*<br>`project?` *(string \| integer)*<br>`attachments?` *(string[])* | Create a task. Defaults to project `"General"`, type `TASK` and severity `MED`; passing a missing project name auto-creates it. `attachments` takes local file paths inside the [allowed directories](#security-notes). |
+| `create_task` | `title` *(string, required)*<br>`author?` *(string)*<br>`description?` *(string)*<br>`type?` *(`BUG` \| `TASK`)*<br>`severity?` *(`LOW` \| `MED` \| `HIGH` \| `SHOWSTOPPER`)*<br>`project?` *(string \| integer)*<br>`attachments?` *(string[])* | Create a task. Defaults to project `"General"`, type `TASK` and severity `MED`; passing a missing project name auto-creates it. `attachments` takes local file paths inside the [allowed directories](#security-notes). |
 | `list_tasks` | `completed?` *(boolean)*<br>`project?` *(string \| integer)* | List tasks ordered open-first (priority order set in the Web UI; unprioritized ones first, `created_at DESC`), then completed (`completed_at DESC`). Includes `attachments` and `comments`. |
 | `get_task` | `id` *(string \| integer, required)* | Fetch a single task with its metadata, `attachments`, and `comments`. |
 | `update_task` | `id` *(string \| integer, required)*<br>`title?` *(string)*<br>`description?` *(string)*<br>`type?` *(string)*<br>`severity?` *(string)*<br>`completed?` *(boolean)*<br>`project?` *(string \| integer)*<br>`attachments?` *(string[])* | Update fields, mark completed (sets `completed_at`), move between projects, or attach additional files. Setting `completed: false` on a completed task fails; use `reopen_task`. |
@@ -183,7 +183,7 @@ All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed ke
 
 ### Tasks
 - `GET /api/tasks?completed=true|false&project=<id_or_name>` — list tasks with optional filters.
-- `POST /api/tasks` — create a task (`{ "title": "...", "description?": "...", "type?": "BUG", "severity?": "HIGH", "project?": "...", "project_id?": 1 }`).
+- `POST /api/tasks` — create a task (`{ "title": "...", "author?": "...", "description?": "...", "type?": "BUG", "severity?": "HIGH", "project?": "...", "project_id?": 1 }`).
 - `GET /api/tasks/{id}` — get a single task (with `attachments` and `comments`).
 - `PUT /api/tasks/{id}` / `PATCH /api/tasks/{id}` — update a task (`completed: false` on a completed task returns `409`; use the reopen endpoint).
 - `POST /api/tasks/{id}/reopen` — reopen a completed task (`{ "comment": "...", "author?": "..." }`); `comment` is required.

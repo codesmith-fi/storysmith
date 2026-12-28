@@ -327,6 +327,25 @@ impl Database {
             tx.commit()?;
         }
 
+        if current_version < 10 {
+            let tx = conn.transaction()?;
+            let has_created_by: bool = tx
+                .prepare("PRAGMA table_info(tasks);")?
+                .query_map([], |row| row.get::<_, String>(1))?
+                .filter_map(Result::ok)
+                .any(|col| col == "created_by");
+
+            // Who created the existing tasks is unknown, so they stay empty.
+            if !has_created_by {
+                tx.execute_batch(
+                    "ALTER TABLE tasks ADD COLUMN created_by TEXT NOT NULL DEFAULT '';",
+                )?;
+            }
+
+            tx.execute_batch("PRAGMA user_version = 10;")?;
+            tx.commit()?;
+        }
+
         Ok(())
     }
 
@@ -444,6 +463,7 @@ impl Database {
         let (title, description, project_ref) = input.validate()?;
         let task_type = input.task_type.unwrap_or_default();
         let severity = input.severity.unwrap_or_default();
+        let created_by = input.author.trim().to_string();
         let created_at = now_iso();
         let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
 
@@ -453,15 +473,16 @@ impl Database {
         };
 
         conn.execute(
-            "INSERT INTO tasks (project_id, title, description, completed, created_at, completed_at, type, severity)
-             VALUES (?1, ?2, ?3, 0, ?4, NULL, ?5, ?6)",
+            "INSERT INTO tasks (project_id, title, description, completed, created_at, completed_at, type, severity, created_by)
+             VALUES (?1, ?2, ?3, 0, ?4, NULL, ?5, ?6, ?7)",
             params![
                 project.id,
                 title,
                 description,
                 created_at,
                 task_type.as_str(),
-                severity.as_str()
+                severity.as_str(),
+                created_by
             ],
         )?;
         let id = conn.last_insert_rowid();
@@ -473,6 +494,7 @@ impl Database {
             project_name: project.name,
             title,
             description,
+            created_by,
             task_type,
             severity,
             completed: false,
@@ -520,7 +542,7 @@ impl Database {
         };
 
         let sql = format!(
-            "SELECT t.id, t.project_id, p.name, t.title, t.description, t.completed, t.created_at, t.completed_at, t.type, t.severity
+            "SELECT t.id, t.project_id, p.name, t.title, t.description, t.completed, t.created_at, t.completed_at, t.type, t.severity, t.created_by
              FROM tasks t
              JOIN projects p ON p.id = t.project_id
              {where_clause}
@@ -541,6 +563,7 @@ impl Database {
             if let Some(ref q) = needle {
                 let matches = task.title.to_lowercase().contains(q)
                     || task.description.to_lowercase().contains(q)
+                    || task.created_by.to_lowercase().contains(q)
                     || comments.iter().any(|c| {
                         c.body.to_lowercase().contains(q) || c.author.to_lowercase().contains(q)
                     });
@@ -613,6 +636,7 @@ impl Database {
             project_name: new_project_name,
             title: new_title,
             description: new_description,
+            created_by: existing.created_by,
             task_type: new_type,
             severity: new_severity,
             completed: new_completed,
@@ -1037,7 +1061,7 @@ fn list_comments_conn(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, D
 fn get_task_conn(conn: &Connection, id: i64) -> Result<Task, DbError> {
     let mut task = conn
         .query_row(
-            "SELECT t.id, t.project_id, p.name, t.title, t.description, t.completed, t.created_at, t.completed_at, t.type, t.severity
+            "SELECT t.id, t.project_id, p.name, t.title, t.description, t.completed, t.created_at, t.completed_at, t.type, t.severity, t.created_by
              FROM tasks t
              JOIN projects p ON p.id = t.project_id
              WHERE t.id = ?1",
@@ -1083,6 +1107,7 @@ fn row_to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         completed_at: row.get(7)?,
         task_type: parse_column(row, 8)?,
         severity: parse_column(row, 9)?,
+        created_by: row.get(10)?,
         attachments: Vec::new(),
         comments: Vec::new(),
     })
@@ -1111,11 +1136,11 @@ mod tests {
         let path = dir.path().join("tasks.db");
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 9);
+        assert_eq!(db.schema_version().unwrap(), 10);
         drop(db);
 
         let reopened = Database::open(&path).unwrap();
-        assert_eq!(reopened.schema_version().unwrap(), 9);
+        assert_eq!(reopened.schema_version().unwrap(), 10);
         assert_eq!(reopened.list_projects().unwrap().len(), 1);
     }
 
@@ -1124,6 +1149,7 @@ mod tests {
         let (_dir, db) = test_db();
         let task = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "Handover thread".into(),
@@ -1203,6 +1229,7 @@ mod tests {
         let (_dir, db) = test_db();
         let task = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "Bug with screenshot".into(),
@@ -1251,6 +1278,7 @@ mod tests {
         let (_dir, db) = test_db();
         let task = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "Track completion".into(),
@@ -1323,6 +1351,7 @@ mod tests {
         };
         let id = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "Reopen me".into(),
@@ -1456,6 +1485,7 @@ mod tests {
         let (_dir, db) = test_db();
         let create = |title: &str, project: &str| {
             db.create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: title.into(),
@@ -1527,6 +1557,7 @@ mod tests {
 
         let t = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "Initial".into(),
@@ -1581,7 +1612,7 @@ mod tests {
         }
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 9);
+        assert_eq!(db.schema_version().unwrap(), 10);
         let tasks = db.list_tasks(None, None, None).unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "Legacy task");
@@ -1604,6 +1635,7 @@ mod tests {
             conn.execute_batch(
                 "ALTER TABLE tasks DROP COLUMN type;
                  ALTER TABLE tasks DROP COLUMN severity;
+                 ALTER TABLE tasks DROP COLUMN created_by;
                  PRAGMA user_version = 8;",
             )
             .unwrap();
@@ -1612,6 +1644,7 @@ mod tests {
 
         let db = Database::open(&path).unwrap();
         let task = db.get_task(1).unwrap();
+        assert_eq!(task.created_by, "");
         assert_eq!(task.title, "Old");
         assert_eq!(task.description, "Body");
         assert_eq!(task.completed_at.as_deref(), Some("2026-01-02T00:00:00Z"));
@@ -1623,10 +1656,32 @@ mod tests {
     }
 
     #[test]
+    fn records_and_keeps_the_task_creator() {
+        let (_dir, db) = test_db();
+        let input: CreateTaskInput =
+            serde_json::from_str(r#"{"title": "t", "author": "  Erno "}"#).unwrap();
+        let task = db.create_task(input).unwrap();
+        assert_eq!(task.created_by, "Erno");
+
+        let edited = db
+            .update_task(
+                task.id,
+                UpdateTaskInput {
+                    title: Some("Edited".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(edited.created_by, "Erno");
+        assert_eq!(db.list_tasks(None, None, Some("erno")).unwrap(), vec![edited]);
+    }
+
+    #[test]
     fn stores_and_edits_type_and_severity() {
         let (_dir, db) = test_db();
         let created = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 title: "Crash".into(),
                 description: String::new(),
                 task_type: Some(TaskType::Bug),
@@ -1689,6 +1744,7 @@ mod tests {
         // Assign task and confirm delete is restricted
         let task = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "Ship steering".into(),
@@ -1718,6 +1774,7 @@ mod tests {
 
         let t1 = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "First task".into(),
@@ -1732,6 +1789,7 @@ mod tests {
 
         let t2 = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "Second task".into(),
@@ -1794,6 +1852,7 @@ mod tests {
 
         let t_title = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "Ääkköset otsikossa".into(),
@@ -1805,6 +1864,7 @@ mod tests {
 
         let t_desc = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "Toinen tehtävä".into(),
@@ -1816,6 +1876,7 @@ mod tests {
 
         let t_comment = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "Kolmas tehtävä".into(),
@@ -1886,6 +1947,7 @@ mod tests {
         let (_dir, db) = test_db();
         assert!(matches!(
             db.create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "   ".into(),
@@ -1898,6 +1960,7 @@ mod tests {
 
         let t = db
             .create_task(CreateTaskInput {
+                author: String::new(),
                 task_type: None,
                 severity: None,
                 title: "Valid".into(),
