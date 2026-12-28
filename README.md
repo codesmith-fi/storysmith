@@ -19,6 +19,7 @@ For example. I use this MCP as a shared context and a handover tool between two 
 - **Re-open with a reason** — a completed task can only be reopened with a comment, which is saved to its thread.
 - **Comment / handover threads** on every task with optional author names so agents and developers can log progress without overwriting the task description.
 - **Image & file attachments** on both tasks and comments (stored as SQLite `BLOB`s with `ON DELETE CASCADE`; images render as clickable thumbnails, other files as icons with sizes).
+- **Agents can read and add attachments over MCP** — `get_attachment` shows images to the agent directly (optionally scaled down with `max_width`), and `add_attachment` puts files such as before-and-after screenshots on an existing task or comment.
 - **Sanitized Markdown rendering** in task descriptions and comments (pure DOM-node renderer, zero `innerHTML`, strict URL allowlist: `https://`, `http://`, `mailto:`, `/`).
 - **Live auto-refresh** in the Web UI backed by SQLite `meta.revision` triggers (`GET /api/revision`), preserving open rows and in-progress edits/replies across both Web UI and MCP writes.
 - **Automatic versioned migrations** (`PRAGMA user_version`, currently v11) executed transactionally on startup.
@@ -209,7 +210,7 @@ Tasks report `created_via_api` and `edited_via_api` (the latest edit), and comme
 
 ## Security Notes
 
-- MCP tools attach only regular files, at most 25 MB each, inside the directories set with `--attach-dir` / `TASKMANAGER_ATTACH_DIRS`. Symlinks and `..` are resolved before the check, and hidden files and directories below an allowed directory are refused (list a hidden directory itself to allow it). Use absolute paths without `~`. One refused file fails the whole call without changing anything.
+- MCP tools attach only regular files, at most 25 MB each, inside the directories set with `--attach-dir` / `TASKMANAGER_ATTACH_DIRS`. Symlinks and `..` are resolved before the check, and hidden files and directories below an allowed directory are refused (list a hidden directory itself to allow it). Use absolute paths without `~`. One refused file fails the whole call without changing anything. These limits apply to attaching only: `get_attachment` returns any stored attachment, including files uploaded in the Web UI, to the connected agent.
 - The Web UI binds strictly to `127.0.0.1` (localhost only) and validates `Host`, `Origin` (when present), and `Sec-Fetch-Site` (on `/api/*`) headers against the bound loopback address and port to mitigate DNS rebinding and cross-site browser requests.
 - Uploaded filenames are sanitized to strip path separators, quotes, and control characters.
 - Task descriptions and comments are rendered via a pure DOM-node Markdown parser with no `innerHTML`, ensuring raw HTML/scripts are always displayed as literal text and link schemes are restricted to `https://`, `http://`, `mailto:`, and relative `/` paths.
