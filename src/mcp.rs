@@ -18,6 +18,7 @@ fn log_stderr(msg: &str) {
 }
 
 pub async fn run_stdio(db: Database, policy: AttachPolicy) -> Result<(), Box<dyn std::error::Error>> {
+    let db = db.via_api();
     let stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
     let mut lines = BufReader::new(stdin).lines();
@@ -275,7 +276,9 @@ fn call_delete_attachment(db: &Database, args: &Value) -> Result<String, String>
             .ok_or_else(|| format!("Invalid attachment_id: {s}"))?,
         _ => return Err("Missing required parameter 'attachment_id'".to_string()),
     };
-    db.delete_attachment(att_id).map_err(|e| e.to_string())?;
+    if let Some(task_id) = db.delete_attachment(att_id).map_err(|e| e.to_string())? {
+        db.mark_edited(task_id).map_err(|e| e.to_string())?;
+    }
     Ok(format!("Deleted attachment {att_id}"))
 }
 

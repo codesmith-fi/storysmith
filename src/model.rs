@@ -80,6 +80,9 @@ pub struct Comment {
     pub author: String,
     pub body: String,
     pub created_at: String,
+    /// Written through the MCP interface.
+    #[serde(default)]
+    pub via_api: bool,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
 }
@@ -194,6 +197,11 @@ pub struct Task {
     pub description: String,
     #[serde(default)]
     pub created_by: String,
+    #[serde(default)]
+    pub created_via_api: bool,
+    /// Whether the latest edit came through the MCP interface.
+    #[serde(default)]
+    pub edited_via_api: bool,
     #[serde(rename = "type")]
     pub task_type: TaskType,
     pub severity: Severity,

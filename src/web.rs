@@ -258,6 +258,7 @@ async fn upload_attachment(
         .map(|s| s.split(';').next().unwrap_or(s).trim());
 
     let attachment = db.add_attachment(task_id, filename, mime_type, &body)?;
+    db.mark_edited(task_id)?;
     Ok((StatusCode::CREATED, Json(json!(attachment))))
 }
 
@@ -325,7 +326,9 @@ async fn delete_attachment(
     State(db): State<Database>,
     Path(attachment_id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    db.delete_attachment(attachment_id)?;
+    if let Some(task_id) = db.delete_attachment(attachment_id)? {
+        db.mark_edited(task_id)?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -170,6 +170,8 @@ All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed ke
 | `delete_comment` | `comment_id` *(integer, required)* | Delete a comment and cascade-delete its attachments. |
 | `delete_attachment` | `attachment_id` *(integer, required)* | Delete a task or comment attachment by ID. |
 
+Tasks report `created_via_api` and `edited_via_api` (the latest edit), and comments report `via_api`. They are set for everything written through MCP and shown as a green **API** badge in the Web UI.
+
 ## REST API (Web UI Mode)
 
 ### UI & Sync

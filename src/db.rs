@@ -47,6 +47,8 @@ pub enum DbError {
 #[derive(Clone)]
 pub struct Database {
     conn: Arc<Mutex<Connection>>,
+    /// Set for the MCP server's handle, so that its writes are marked.
+    via_api: bool,
 }
 
 impl Database {
@@ -68,9 +70,26 @@ impl Database {
 
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
+            via_api: false,
         };
         db.migrate()?;
         Ok(db)
+    }
+
+    /// The same database, marking everything written through it as coming from the API.
+    pub fn via_api(mut self) -> Self {
+        self.via_api = true;
+        self
+    }
+
+    /// Records where the latest edit of a task came from.
+    pub fn mark_edited(&self, task_id: i64) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
+        conn.execute(
+            "UPDATE tasks SET edited_via_api = ?1 WHERE id = ?2",
+            params![self.via_api, task_id],
+        )?;
+        Ok(())
     }
 
     fn migrate(&self) -> Result<(), DbError> {
@@ -346,6 +365,30 @@ impl Database {
             tx.commit()?;
         }
 
+        if current_version < 11 {
+            let tx = conn.transaction()?;
+            // Where existing rows came from is unknown, so none of them is marked.
+            for (table, column) in [
+                ("tasks", "created_via_api"),
+                ("tasks", "edited_via_api"),
+                ("comments", "via_api"),
+            ] {
+                let exists = tx
+                    .prepare(&format!("PRAGMA table_info({table});"))?
+                    .query_map([], |row| row.get::<_, String>(1))?
+                    .filter_map(Result::ok)
+                    .any(|col| col == column);
+                if !exists {
+                    tx.execute_batch(&format!(
+                        "ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0;"
+                    ))?;
+                }
+            }
+
+            tx.execute_batch("PRAGMA user_version = 11;")?;
+            tx.commit()?;
+        }
+
         Ok(())
     }
 
@@ -473,8 +516,8 @@ impl Database {
         };
 
         conn.execute(
-            "INSERT INTO tasks (project_id, title, description, completed, created_at, completed_at, type, severity, created_by)
-             VALUES (?1, ?2, ?3, 0, ?4, NULL, ?5, ?6, ?7)",
+            "INSERT INTO tasks (project_id, title, description, completed, created_at, completed_at, type, severity, created_by, created_via_api)
+             VALUES (?1, ?2, ?3, 0, ?4, NULL, ?5, ?6, ?7, ?8)",
             params![
                 project.id,
                 title,
@@ -482,7 +525,8 @@ impl Database {
                 created_at,
                 task_type.as_str(),
                 severity.as_str(),
-                created_by
+                created_by,
+                self.via_api
             ],
         )?;
         let id = conn.last_insert_rowid();
@@ -495,6 +539,8 @@ impl Database {
             title,
             description,
             created_by,
+            created_via_api: self.via_api,
+            edited_via_api: false,
             task_type,
             severity,
             completed: false,
@@ -542,7 +588,7 @@ impl Database {
         };
 
         let sql = format!(
-            "SELECT t.id, t.project_id, p.name, t.title, t.description, t.completed, t.created_at, t.completed_at, t.type, t.severity, t.created_by
+            "SELECT t.id, t.project_id, p.name, t.title, t.description, t.completed, t.created_at, t.completed_at, t.type, t.severity, t.created_by, t.created_via_api, t.edited_via_api
              FROM tasks t
              JOIN projects p ON p.id = t.project_id
              {where_clause}
@@ -613,8 +659,8 @@ impl Database {
         conn.execute(
             "UPDATE tasks
              SET project_id = ?1, title = ?2, description = ?3, completed = ?4, completed_at = ?5,
-                 type = ?6, severity = ?7
-             WHERE id = ?8",
+                 type = ?6, severity = ?7, edited_via_api = ?8
+             WHERE id = ?9",
             params![
                 new_project_id,
                 new_title,
@@ -623,6 +669,7 @@ impl Database {
                 new_completed_at,
                 new_type.as_str(),
                 new_severity.as_str(),
+                self.via_api,
                 id
             ],
         )?;
@@ -637,6 +684,8 @@ impl Database {
             title: new_title,
             description: new_description,
             created_by: existing.created_by,
+            created_via_api: existing.created_via_api,
+            edited_via_api: self.via_api,
             task_type: new_type,
             severity: new_severity,
             completed: new_completed,
@@ -657,13 +706,14 @@ impl Database {
             return Err(DbError::TaskNotCompleted(id));
         }
         tx.execute(
-            "UPDATE tasks SET completed = 0, completed_at = NULL, position = NULL WHERE id = ?1",
-            params![id],
+            "UPDATE tasks SET completed = 0, completed_at = NULL, position = NULL, edited_via_api = ?2
+             WHERE id = ?1",
+            params![id, self.via_api],
         )?;
         tx.execute(
-            "INSERT INTO comments (task_id, author, body, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![id, author, comment, now_iso()],
+            "INSERT INTO comments (task_id, author, body, created_at, via_api)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, author, comment, now_iso(), self.via_api],
         )?;
         let task = get_task_conn(&tx, id)?;
         tx.commit()?;
@@ -840,16 +890,17 @@ impl Database {
         .ok_or(DbError::AttachmentNotFound(attachment_id))
     }
 
-    pub fn delete_attachment(&self, attachment_id: i64) -> Result<(), DbError> {
+    /// Returns the task's id if the attachment belonged to the task itself, not to a comment.
+    pub fn delete_attachment(&self, attachment_id: i64) -> Result<Option<i64>, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Poisoned)?;
-        let affected = conn.execute(
-            "DELETE FROM attachments WHERE id = ?1",
+        conn.query_row(
+            "DELETE FROM attachments WHERE id = ?1
+             RETURNING CASE WHEN comment_id IS NULL THEN task_id END",
             params![attachment_id],
-        )?;
-        if affected == 0 {
-            return Err(DbError::AttachmentNotFound(attachment_id));
-        }
-        Ok(())
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(DbError::AttachmentNotFound(attachment_id))
     }
 
     pub fn add_comment(&self, task_id: i64, input: CreateCommentInput) -> Result<Comment, DbError> {
@@ -867,9 +918,9 @@ impl Database {
         }
 
         conn.execute(
-            "INSERT INTO comments (task_id, author, body, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![task_id, author, body, created_at],
+            "INSERT INTO comments (task_id, author, body, created_at, via_api)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![task_id, author, body, created_at, self.via_api],
         )?;
         let id = conn.last_insert_rowid();
 
@@ -879,6 +930,7 @@ impl Database {
             author,
             body,
             created_at,
+            via_api: self.via_api,
             attachments: Vec::new(),
         })
     }
@@ -1034,7 +1086,7 @@ fn row_to_attachment(row: &Row<'_>) -> rusqlite::Result<Attachment> {
 
 fn list_comments_conn(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT id, task_id, author, body, created_at
+        "SELECT id, task_id, author, body, created_at, via_api
          FROM comments
          WHERE task_id = ?1
          ORDER BY id ASC",
@@ -1046,6 +1098,7 @@ fn list_comments_conn(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, D
             author: row.get(2)?,
             body: row.get(3)?,
             created_at: row.get(4)?,
+            via_api: row.get(5)?,
             attachments: Vec::new(),
         })
     })?;
@@ -1061,7 +1114,7 @@ fn list_comments_conn(conn: &Connection, task_id: i64) -> Result<Vec<Comment>, D
 fn get_task_conn(conn: &Connection, id: i64) -> Result<Task, DbError> {
     let mut task = conn
         .query_row(
-            "SELECT t.id, t.project_id, p.name, t.title, t.description, t.completed, t.created_at, t.completed_at, t.type, t.severity, t.created_by
+            "SELECT t.id, t.project_id, p.name, t.title, t.description, t.completed, t.created_at, t.completed_at, t.type, t.severity, t.created_by, t.created_via_api, t.edited_via_api
              FROM tasks t
              JOIN projects p ON p.id = t.project_id
              WHERE t.id = ?1",
@@ -1108,6 +1161,8 @@ fn row_to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         task_type: parse_column(row, 8)?,
         severity: parse_column(row, 9)?,
         created_by: row.get(10)?,
+        created_via_api: row.get(11)?,
+        edited_via_api: row.get(12)?,
         attachments: Vec::new(),
         comments: Vec::new(),
     })
@@ -1136,11 +1191,11 @@ mod tests {
         let path = dir.path().join("tasks.db");
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 10);
+        assert_eq!(db.schema_version().unwrap(), 11);
         drop(db);
 
         let reopened = Database::open(&path).unwrap();
-        assert_eq!(reopened.schema_version().unwrap(), 10);
+        assert_eq!(reopened.schema_version().unwrap(), 11);
         assert_eq!(reopened.list_projects().unwrap().len(), 1);
     }
 
@@ -1612,7 +1667,7 @@ mod tests {
         }
 
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 10);
+        assert_eq!(db.schema_version().unwrap(), 11);
         let tasks = db.list_tasks(None, None, None).unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "Legacy task");
@@ -1636,6 +1691,9 @@ mod tests {
                 "ALTER TABLE tasks DROP COLUMN type;
                  ALTER TABLE tasks DROP COLUMN severity;
                  ALTER TABLE tasks DROP COLUMN created_by;
+                 ALTER TABLE tasks DROP COLUMN created_via_api;
+                 ALTER TABLE tasks DROP COLUMN edited_via_api;
+                 ALTER TABLE comments DROP COLUMN via_api;
                  PRAGMA user_version = 8;",
             )
             .unwrap();
@@ -1653,6 +1711,66 @@ mod tests {
         db.conn.lock().unwrap().execute(old_insert, []).unwrap();
         let task = db.get_task(2).unwrap();
         assert_eq!((task.task_type, task.severity), (TaskType::Task, Severity::Med));
+    }
+
+    #[test]
+    fn marks_what_was_written_through_the_api() {
+        let (_dir, web) = test_db();
+        let api = web.clone().via_api();
+        let new_task = || CreateTaskInput {
+            author: String::new(),
+            task_type: None,
+            severity: None,
+            title: "t".into(),
+            description: String::new(),
+            project: None,
+            project_id: None,
+        };
+        let comment = || CreateCommentInput {
+            author: String::new(),
+            body: "b".into(),
+        };
+        let complete = || UpdateTaskInput {
+            completed: Some(true),
+            ..Default::default()
+        };
+        let marks = |id: i64| {
+            let task = web.get_task(id).unwrap();
+            (task.created_via_api, task.edited_via_api)
+        };
+
+        let by_web = web.create_task(new_task()).unwrap().id;
+        let by_api = api.create_task(new_task()).unwrap().id;
+        assert_eq!(marks(by_web), (false, false));
+        assert_eq!(marks(by_api), (true, false));
+
+        // The latest edit decides, and the creation mark stays.
+        api.update_task(by_web, complete()).unwrap();
+        assert_eq!(marks(by_web), (false, true));
+        web.update_task(by_web, complete()).unwrap();
+        assert_eq!(marks(by_web), (false, false));
+
+        api.reopen_task(
+            by_web,
+            ReopenTaskInput {
+                author: String::new(),
+                comment: "again".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(marks(by_web), (false, true));
+        web.mark_edited(by_web).unwrap();
+        assert_eq!(marks(by_web), (false, false));
+
+        api.add_comment(by_api, comment()).unwrap();
+        web.add_comment(by_api, comment()).unwrap();
+        let sources: Vec<bool> = web
+            .list_comments(by_api)
+            .unwrap()
+            .iter()
+            .map(|c| c.via_api)
+            .collect();
+        assert_eq!(sources, vec![true, false]);
     }
 
     #[test]
