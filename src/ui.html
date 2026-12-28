@@ -317,24 +317,18 @@
       color: #3b0a0a;
     }
 
-    .new-project-form {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.35rem;
-      margin-left: auto;
-    }
-
-    .new-project-form input {
-      width: 150px;
-      padding: 0.3rem 0.55rem;
-      font-size: 0.82rem;
-    }
-
-    .new-project-form button {
+    /* Dashed, so that it reads as "add one here" and not as a project to choose. */
+    .new-project-btn {
       white-space: nowrap;
-      padding: 0.3rem 0.65rem;
+      background: transparent;
+      border-style: dashed;
+      border-radius: 999px;
+      padding: 0.25rem 0.7rem;
       font-size: 0.82rem;
+      color: var(--muted);
     }
+
+    .new-project-btn:hover { color: var(--text); }
 
     form.create-form {
       display: grid;
@@ -1140,11 +1134,9 @@
     </header>
 
     <section class="projects-bar" aria-label="Projects">
-      <div id="project-pills" style="display:flex;flex-wrap:wrap;gap:0.45rem;"></div>
-      <form id="new-project-form" class="new-project-form">
-        <input id="new-project-name" type="text" placeholder="Project name..." required />
-        <button type="submit">+ New project</button>
-      </form>
+      <div id="project-pills" style="display:flex;flex-wrap:wrap;gap:0.45rem;">
+        <button id="new-project-btn" type="button" class="new-project-btn" aria-haspopup="dialog">+ New project</button>
+      </div>
     </section>
 
     <div class="toolbar">
@@ -1202,6 +1194,18 @@
       <div class="actions-row">
         <button type="submit" value="yes" class="danger">YES</button>
         <button type="submit" value="no" autofocus>NO</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="project-dialog" class="confirm-dialog" aria-labelledby="project-message">
+    <form id="new-project-form">
+      <p id="project-message">New project</p>
+      <input id="new-project-name" type="text" placeholder="Project name..." aria-label="Project name" required autofocus />
+      <div id="project-error" class="error" role="alert"></div>
+      <div class="actions-row">
+        <button type="submit" class="primary">CREATE</button>
+        <button id="project-cancel" type="button">CANCEL</button>
       </div>
     </form>
   </dialog>
@@ -1318,6 +1322,10 @@
       projectPills: document.getElementById('project-pills'),
       newProjectForm: document.getElementById('new-project-form'),
       newProjectName: document.getElementById('new-project-name'),
+      newProjectBtn: document.getElementById('new-project-btn'),
+      projectDialog: document.getElementById('project-dialog'),
+      projectError: document.getElementById('project-error'),
+      projectCancel: document.getElementById('project-cancel'),
       newTaskBtn: document.getElementById('new-task-btn'),
       createPanel: document.getElementById('create-panel'),
       createCancel: document.getElementById('create-cancel'),
@@ -1926,6 +1934,7 @@
         pill.appendChild(delBtn);
         els.projectPills.appendChild(pill);
       }
+      els.projectPills.appendChild(els.newProjectBtn);
 
       const prevSelected = els.projectSelect.value;
       els.projectSelect.replaceChildren();
@@ -2536,6 +2545,12 @@
       }
     }
 
+    els.newProjectBtn.addEventListener('click', () => {
+      els.newProjectName.value = '';
+      els.projectError.textContent = '';
+      els.projectDialog.showModal();
+    });
+    els.projectCancel.addEventListener('click', () => els.projectDialog.close());
     els.newProjectForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
@@ -2543,13 +2558,15 @@
           method: 'POST',
           body: JSON.stringify({ name: els.newProjectName.value }),
         });
-        els.newProjectName.value = '';
+        els.projectDialog.close();
         state.projectId = proj.id;
         setError('');
         await loadProjects();
         await loadTasks();
       } catch (err) {
-        setError(err.message);
+        // A name that is taken keeps the dialog open; later failures show on the page.
+        if (els.projectDialog.open) els.projectError.textContent = err.message;
+        else setError(err.message);
       }
     });
 
