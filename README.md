@@ -21,7 +21,7 @@ For example. I use this MCP as a shared context and a handover tool between two 
 - **Image & file attachments** on both tasks and comments (stored as SQLite `BLOB`s with `ON DELETE CASCADE`; images render as clickable thumbnails, other files as icons with sizes).
 - **Sanitized Markdown rendering** in task descriptions and comments (pure DOM-node renderer, zero `innerHTML`, strict URL allowlist: `https://`, `http://`, `mailto:`, `/`).
 - **Live auto-refresh** in the Web UI backed by SQLite `meta.revision` triggers (`GET /api/revision`), preserving open rows and in-progress edits/replies across both Web UI and MCP writes.
-- **Automatic versioned migrations** (`PRAGMA user_version`, currently v8) executed transactionally on startup.
+- **Automatic versioned migrations** (`PRAGMA user_version`, currently v11) executed transactionally on startup.
 - **Zero external frontend dependencies** — the dark single-page UI is embedded directly into the binary via `include_str!`.
 
 ## Build & Test
@@ -156,9 +156,9 @@ All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed ke
 | Tool | Parameters | Description |
 | --- | --- | --- |
 | `create_task` | `title` *(string, required)*<br>`author?` *(string)*<br>`description?` *(string)*<br>`type?` *(`BUG` \| `TASK`)*<br>`severity?` *(`LOW` \| `MED` \| `HIGH` \| `SHOWSTOPPER`)*<br>`project?` *(string \| integer)*<br>`attachments?` *(string[])* | Create a task. Defaults to project `"General"`, type `TASK` and severity `MED`; passing a missing project name auto-creates it. `attachments` takes local file paths inside the [allowed directories](#security-notes). |
-| `list_tasks` | `completed?` *(boolean)*<br>`project?` *(string \| integer)* | List tasks ordered open-first (priority order set in the Web UI; unprioritized ones first, `created_at DESC`), then completed (`completed_at DESC`). Includes `attachments` and `comments`. |
+| `list_tasks` | `completed?` *(boolean)*<br>`project?` *(string \| integer)*<br>`search?` *(string)* | List tasks ordered open-first (priority order set in the Web UI; unprioritized ones first, `created_at DESC`), then completed (`completed_at DESC`). Includes `attachments` and `comments`. `search` is case-insensitive and matches titles, descriptions, creators and comments (body and author); a task number or key (`42`, `TASK-42`) also finds that task. |
 | `get_task` | `id` *(string \| integer, required)* | Fetch a single task with its metadata, `attachments`, and `comments`. |
-| `update_task` | `id` *(string \| integer, required)*<br>`title?` *(string)*<br>`description?` *(string)*<br>`type?` *(string)*<br>`severity?` *(string)*<br>`completed?` *(boolean)*<br>`project?` *(string \| integer)*<br>`attachments?` *(string[])* | Update fields, mark completed (sets `completed_at`), move between projects, or attach additional files. Setting `completed: false` on a completed task fails; use `reopen_task`. |
+| `update_task` | `id` *(string \| integer, required)*<br>`title?` *(string)*<br>`description?` *(string)*<br>`type?` *(`BUG` \| `TASK`)*<br>`severity?` *(`LOW` \| `MED` \| `HIGH` \| `SHOWSTOPPER`)*<br>`completed?` *(boolean)*<br>`project?` *(string \| integer)*<br>`attachments?` *(string[])* | Update fields, mark completed (sets `completed_at`), move between projects, or attach additional files. Setting `completed: false` on a completed task fails; use `reopen_task`. |
 | `reopen_task` | `id` *(string \| integer, required)*<br>`comment` *(string, required)*<br>`author?` *(string)* | Reopen a completed task (clears `completed_at`) and add the reason to its comment thread. Fails without a comment. |
 | `delete_task` | `id` *(string \| integer, required)* | Delete a task and cascade-delete its comments and attachments. |
 
@@ -169,6 +169,8 @@ All task IDs (`id`) accept either a numeric integer (e.g. `22`) or a prefixed ke
 | `add_comment` | `id` *(string \| integer, required)*<br>`body` *(string, required)*<br>`author?` *(string)*<br>`attachments?` *(string[])* | Append a Markdown comment or handover note to a task thread, optionally attaching local files. |
 | `delete_comment` | `comment_id` *(integer, required)* | Delete a comment and cascade-delete its attachments. |
 | `delete_attachment` | `attachment_id` *(integer, required)* | Delete a task or comment attachment by ID. |
+
+Every task also reports its `type`, `severity` and `created_by` (the `author` given to `create_task`, empty if none).
 
 Tasks report `created_via_api` and `edited_via_api` (the latest edit), and comments report `via_api`. They are set for everything written through MCP and shown as a green **API** badge in the Web UI.
 
