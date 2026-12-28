@@ -206,6 +206,53 @@
       border-color: var(--danger);
     }
 
+    .image-dialog {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      width: fit-content;
+      min-width: min(320px, calc(100% - 2rem));
+      max-width: min(800px, calc(100% - 2rem));
+      padding: 0;
+    }
+
+    .image-dialog::backdrop {
+      background: rgba(8, 10, 14, 0.76);
+    }
+
+    .image-dialog-body {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      justify-items: center;
+      gap: 0.6rem;
+      padding: 0.6rem 0.9rem 0.9rem;
+    }
+
+    .image-dialog .modal-close {
+      justify-self: end;
+    }
+
+    .image-dialog img {
+      display: block;
+      max-width: 100%;
+      max-height: 65vh;
+    }
+
+    /* Keeps a long file name from widening the dialog past the image. */
+    .image-dialog-caption {
+      width: 0;
+      min-width: 100%;
+      text-align: center;
+      font-size: 0.82rem;
+      overflow-wrap: anywhere;
+    }
+
+    .image-dialog a {
+      font-size: 0.78rem;
+      color: var(--accent);
+    }
+
     .guide-grid {
       display: grid;
       gap: 0.85rem;
@@ -1242,6 +1289,15 @@
     </form>
   </dialog>
 
+  <dialog id="image-dialog" class="image-dialog" aria-labelledby="image-dialog-caption">
+    <div class="image-dialog-body">
+      <button id="image-dialog-close" type="button" class="modal-close" aria-label="Close" autofocus>×</button>
+      <img id="image-dialog-img" alt="" />
+      <div id="image-dialog-caption" class="image-dialog-caption"></div>
+      <a id="image-dialog-full" target="_blank" rel="noopener noreferrer">Open full size</a>
+    </div>
+  </dialog>
+
   <div id="toast" class="toast" role="status"></div>
 
   <dialog id="project-dialog" class="confirm-dialog" aria-labelledby="project-message">
@@ -1304,7 +1360,7 @@
             <li><strong>Filter:</strong> <em>All</em>, <em>Open</em> and <em>Completed</em>, the type and severity menus, the chosen project and the search all combine.</li>
             <li><strong>Search:</strong> results update as you type, matching title, description, author and comments. A task number finds that task, as <code>42</code> or <code>TASK-42</code>. <code>Esc</code> clears the field.</li>
             <li><strong>Comments:</strong> click a task row to expand it, then add a comment or handover note, with files if needed.</li>
-            <li><strong>Files:</strong> use <em>+ Attach file</em> in an expanded task (max 25 MB per file). Images show as thumbnails; click any file to open it.</li>
+            <li><strong>Files:</strong> use <em>+ Attach file</em> in an expanded task (max 25 MB per file). Images show as thumbnails; click one to preview it, or any other file to open it.</li>
             <li><strong>Removing:</strong> the <code>×</code> on a comment or file deletes it at once, without asking.</li>
             <li><strong>Copy a task reference:</strong> clicking a title opens or closes the card and also copies <code>TASK-n Title</code>. Selecting text in a title copies nothing.</li>
             <li><strong>Copy Markdown:</strong> switch an expanded task from <em>HTML</em> to <em>Markdown</em> to see the description and comments as written, each with a <em>Copy</em> button.</li>
@@ -1409,6 +1465,11 @@
       instructionsClose: document.getElementById('instructions-close'),
       mdExampleRaw: document.getElementById('md-example-raw'),
       mdExamplePreview: document.getElementById('md-example-preview'),
+      imageDialog: document.getElementById('image-dialog'),
+      imageDialogClose: document.getElementById('image-dialog-close'),
+      imageDialogImg: document.getElementById('image-dialog-img'),
+      imageDialogCaption: document.getElementById('image-dialog-caption'),
+      imageDialogFull: document.getElementById('image-dialog-full'),
     };
 
     // Resolves true only for YES; NO, Escape and a backdrop click all resolve false.
@@ -1425,6 +1486,21 @@
     els.confirmDialog.addEventListener('click', (e) => {
       if (e.target === els.confirmDialog) els.confirmDialog.close();
     });
+
+    function openImageDialog(url, filename, size) {
+      els.imageDialogImg.src = url;
+      els.imageDialogImg.alt = filename;
+      els.imageDialogCaption.textContent = `${filename} · ${formatBytes(size)}`;
+      els.imageDialogFull.href = url;
+      els.imageDialog.showModal();
+    }
+
+    els.imageDialogClose.addEventListener('click', () => els.imageDialog.close());
+    els.imageDialog.addEventListener('click', (e) => {
+      if (e.target === els.imageDialog) els.imageDialog.close();
+    });
+    // Drops the old picture so it does not flash when the next one opens.
+    els.imageDialog.addEventListener('close', () => els.imageDialogImg.removeAttribute('src'));
 
     let reopenTaskId = null;
 
@@ -1832,6 +1908,12 @@
           link.target = '_blank';
           link.rel = 'noopener noreferrer';
           link.title = `${att.filename} (${formatBytes(att.size)})`;
+          // Modified clicks keep the browser's own "open in a new tab" behaviour.
+          link.addEventListener('click', (e) => {
+            if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            openImageDialog(url, att.filename, att.size);
+          });
 
           const img = document.createElement('img');
           img.className = 'att-thumb';
