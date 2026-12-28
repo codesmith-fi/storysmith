@@ -58,7 +58,7 @@ Or run the binary directly:
 
 - `--db <path>` or `TASKMANAGER_DB` env var — path to the SQLite database file.
   - Defaults to `~/.local/share/taskmanager/tasks.db` on Linux/macOS, `%LOCALAPPDATA%\taskmanager\tasks.db` on Windows (or `./tasks.db` if unset).
-- `--attach-dir <path>` (repeatable, `mcp` only) or `TASKMANAGER_ATTACH_DIRS` env var (`:`-separated on Linux/macOS, `;`-separated on Windows) — directories the MCP tools may attach files from. **Without it, file attachments over MCP are disabled.** See [Security Notes](#security-notes).
+- `--attach-dir <path>` (repeatable, `mcp` only) or `TASKMANAGER_ATTACH_DIRS` env var (`:`-separated on Linux/macOS, `;`-separated on Windows) — directories the MCP tools may attach files from. **Without it, file attachments over MCP are disabled.** If `--attach-dir` is given, the variable is ignored. See [Security Notes](#security-notes).
 - `PORT` env var (for `start_local_webui.sh`) or `--port <port>` — Web UI port on `127.0.0.1` (default `3030`).
 
 ## MCP Setup
