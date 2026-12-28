@@ -415,6 +415,15 @@
       background: rgba(248, 113, 113, 0.12);
     }
 
+    button.complete { background: #1f4d33; color: #d3f5e0; border-color: #3f8a5f; }
+    button.complete:hover { background: #276141; border-color: var(--done); }
+
+    button.edit { background: #22395e; color: #d6e5ff; border-color: #35558a; }
+    button.edit:hover { background: #2b4876; border-color: var(--accent); }
+
+    button.reopen { background: #4d3d1a; color: #f7e7bd; border-color: #806628; }
+    button.reopen:hover { background: #614d21; border-color: #fbbf24; }
+
     .actions-row {
       display: flex;
       justify-content: flex-end;
@@ -2245,6 +2254,7 @@
 
         const editBtn = document.createElement('button');
         editBtn.type = 'button';
+        editBtn.className = 'edit';
         editBtn.textContent = 'Edit';
         editBtn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -2271,6 +2281,7 @@
         if (task.completed) {
           const reopenBtn = document.createElement('button');
           reopenBtn.type = 'button';
+          reopenBtn.className = 'reopen';
           reopenBtn.textContent = 'Re-open';
           reopenBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -2280,6 +2291,7 @@
         } else {
           const completeBtn = document.createElement('button');
           completeBtn.type = 'button';
+          completeBtn.className = 'complete';
           completeBtn.textContent = 'Complete';
           completeBtn.addEventListener('click', async (e) => {
             e.stopPropagation();
