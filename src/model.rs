@@ -11,6 +11,10 @@ pub enum ModelError {
     EmptyCommentBody,
     #[error("a comment explaining why the task is reopened is required")]
     MissingReopenComment,
+    #[error("invalid severity '{0}': expected LOW, MED, HIGH or SHOWSTOPPER")]
+    InvalidSeverity(String),
+    #[error("invalid task type '{0}': expected BUG or TASK")]
+    InvalidTaskType(String),
     #[error("invalid task id '{0}': expected an integer or 'TASK-<n>'")]
     InvalidTaskId(String),
 }
@@ -116,6 +120,70 @@ impl ReopenTaskInput {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "String", rename_all = "UPPERCASE")]
+pub enum Severity {
+    Low,
+    #[default]
+    Med,
+    High,
+    Showstopper,
+}
+
+impl Severity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "LOW",
+            Self::Med => "MED",
+            Self::High => "HIGH",
+            Self::Showstopper => "SHOWSTOPPER",
+        }
+    }
+}
+
+impl TryFrom<String> for Severity {
+    type Error = ModelError;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        match raw.trim().to_ascii_uppercase().as_str() {
+            "LOW" => Ok(Self::Low),
+            "MED" | "MEDIUM" => Ok(Self::Med),
+            "HIGH" => Ok(Self::High),
+            "SHOWSTOPPER" => Ok(Self::Showstopper),
+            _ => Err(ModelError::InvalidSeverity(raw)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "String", rename_all = "UPPERCASE")]
+pub enum TaskType {
+    Bug,
+    #[default]
+    Task,
+}
+
+impl TaskType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bug => "BUG",
+            Self::Task => "TASK",
+        }
+    }
+}
+
+impl TryFrom<String> for TaskType {
+    type Error = ModelError;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        match raw.trim().to_ascii_uppercase().as_str() {
+            "BUG" => Ok(Self::Bug),
+            "TASK" => Ok(Self::Task),
+            _ => Err(ModelError::InvalidTaskType(raw)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Task {
     pub id: i64,
@@ -124,6 +192,9 @@ pub struct Task {
     pub project_name: String,
     pub title: String,
     pub description: String,
+    #[serde(rename = "type")]
+    pub task_type: TaskType,
+    pub severity: Severity,
     pub completed: bool,
     pub created_at: String,
     pub completed_at: Option<String>,
@@ -144,6 +215,10 @@ pub struct CreateTaskInput {
     pub title: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default, rename = "type")]
+    pub task_type: Option<TaskType>,
+    #[serde(default)]
+    pub severity: Option<Severity>,
     #[serde(default)]
     pub project: Option<ProjectRef>,
     #[serde(default)]
@@ -168,6 +243,10 @@ impl CreateTaskInput {
 pub struct UpdateTaskInput {
     pub title: Option<String>,
     pub description: Option<String>,
+    #[serde(default, rename = "type")]
+    pub task_type: Option<TaskType>,
+    #[serde(default)]
+    pub severity: Option<Severity>,
     pub completed: Option<bool>,
     #[serde(default)]
     pub project: Option<ProjectRef>,
@@ -265,6 +344,8 @@ mod tests {
     #[test]
     fn validates_title_and_project_name() {
         let empty = CreateTaskInput {
+            task_type: None,
+            severity: None,
             title: "   ".into(),
             description: String::new(),
             project: None,
@@ -273,6 +354,8 @@ mod tests {
         assert!(matches!(empty.validate(), Err(ModelError::EmptyTitle)));
 
         let valid = CreateTaskInput {
+            task_type: None,
+            severity: None,
             title: "  Buy milk  ".into(),
             description: "  2 liters ".into(),
             project: None,

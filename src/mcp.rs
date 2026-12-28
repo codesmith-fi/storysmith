@@ -1,4 +1,5 @@
 use chrono::{SecondsFormat, Utc};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -223,6 +224,8 @@ fn call_update_task(db: &Database, policy: &AttachPolicy, args: &Value) -> Resul
             .get("description")
             .and_then(Value::as_str)
             .map(String::from),
+        task_type: extract_field(args, "type")?,
+        severity: extract_field(args, "severity")?,
         completed: args.get("completed").and_then(Value::as_bool),
         project: extract_project_ref(args),
         project_id: args.get("project_id").and_then(Value::as_i64),
@@ -363,6 +366,12 @@ fn extract_attachment_paths(args: &Value) -> Result<Vec<String>, String> {
     }
 }
 
+/// Reads an optional argument, rejecting invalid values instead of ignoring them.
+fn extract_field<T: DeserializeOwned>(args: &Value, name: &str) -> Result<Option<T>, String> {
+    serde_json::from_value(args.get(name).cloned().unwrap_or(Value::Null))
+        .map_err(|e| format!("Invalid arguments: {e}"))
+}
+
 fn extract_project_ref(args: &Value) -> Option<ProjectRef> {
     match args.get("project") {
         Some(Value::Number(n)) => n.as_i64().map(ProjectRef::Id),
@@ -442,12 +451,14 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "create_task",
-            "description": "Create a new task with a required title, optional description, optional project (name or ID; auto-creates project by name if missing, defaults to 'General'), and optional attachments (list of local file paths).",
+            "description": "Create a new task with a required title, optional description, type (BUG or TASK), severity (LOW, MED, HIGH, SHOWSTOPPER), optional project (name or ID; auto-creates project by name if missing, defaults to 'General'), and optional attachments (list of local file paths).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "title": { "type": "string", "description": "Short task title" },
                     "description": { "type": "string", "description": "Optional task details" },
+                    "type": { "type": "string", "enum": ["BUG", "TASK"], "description": "Optional task type (default TASK)" },
+                    "severity": { "type": "string", "enum": ["LOW", "MED", "HIGH", "SHOWSTOPPER"], "description": "Optional severity (default MED)" },
                     "project": { "type": ["string", "integer"], "description": "Optional project name or ID" },
                     "attachments": {
                         "type": "array",
@@ -483,13 +494,15 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "update_task",
-            "description": "Update a task's title, description, mark it completed, move it to another project, or attach additional files. Completed tasks cannot be reopened with this tool; use reopen_task.",
+            "description": "Update a task's title, description, type, severity, mark it completed, move it to another project, or attach additional files. Completed tasks cannot be reopened with this tool; use reopen_task.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": { "type": ["string", "integer"], "description": "Task ID (e.g. 1 or 'TASK-1')" },
                     "title": { "type": "string", "description": "New task title" },
                     "description": { "type": "string", "description": "New task description" },
+                    "type": { "type": "string", "enum": ["BUG", "TASK"], "description": "New task type" },
+                    "severity": { "type": "string", "enum": ["LOW", "MED", "HIGH", "SHOWSTOPPER"], "description": "New severity" },
                     "completed": { "type": "boolean", "description": "Set true to mark the task completed. To reopen a completed task, use reopen_task instead." },
                     "project": { "type": ["string", "integer"], "description": "Move task to project (name or ID)" },
                     "attachments": {
@@ -754,6 +767,38 @@ mod tests {
         )
         .unwrap();
         assert_eq!(deleted["result"]["isError"], false);
+    }
+
+    #[test]
+    fn sets_type_and_severity_and_rejects_unknown_values() {
+        let dir = tempdir().unwrap();
+        let db = Database::open(dir.path().join("tasks.db")).unwrap();
+        let policy = AttachPolicy::default();
+        let call = |name: &str, arguments: Value| {
+            let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                             "params": {"name": name, "arguments": arguments}});
+            let resp = handle_message(&db, &policy, msg).unwrap();
+            let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+            (resp["result"]["isError"] == true, text.to_string())
+        };
+        let parsed = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+
+        let (is_err, text) = call("create_task", json!({"title": "t"}));
+        assert!(!is_err);
+        assert_eq!(parsed(&text)["type"], "TASK");
+        assert_eq!(parsed(&text)["severity"], "MED");
+
+        let (is_err, text) =
+            call("update_task", json!({"id": 1, "type": "bug", "severity": "High"}));
+        assert!(!is_err);
+        assert_eq!(parsed(&text)["type"], "BUG");
+        assert_eq!(parsed(&text)["severity"], "HIGH");
+
+        let (is_err, text) = call("update_task", json!({"id": 1, "severity": "urgent"}));
+        assert!(is_err && text.contains("SHOWSTOPPER"));
+        let (is_err, _) = call("create_task", json!({"title": "u", "type": "EPIC"}));
+        assert!(is_err);
+        assert_eq!(db.list_tasks(None, None, None).unwrap().len(), 1);
     }
 
     #[test]

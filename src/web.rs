@@ -412,6 +412,8 @@ mod tests {
 
         let t1 = db
             .create_task(CreateTaskInput {
+                task_type: None,
+                severity: None,
                 title: "Build search bar".into(),
                 description: String::new(),
                 project: None,
@@ -420,6 +422,8 @@ mod tests {
             .unwrap();
         let t2 = db
             .create_task(CreateTaskInput {
+                task_type: None,
+                severity: None,
                 title: "Other task".into(),
                 description: String::new(),
                 project: None,
@@ -435,6 +439,8 @@ mod tests {
         )
         .unwrap();
         db.create_task(CreateTaskInput {
+            task_type: None,
+            severity: None,
             title: "Unrelated".into(),
             description: "Nothing here".into(),
             project: None,
@@ -467,6 +473,8 @@ mod tests {
         let db = Database::open(dir.path().join("tasks.db")).unwrap();
         let task = db
             .create_task(CreateTaskInput {
+                task_type: None,
+                severity: None,
                 title: "XSS test".into(),
                 description: String::new(),
                 project: None,
